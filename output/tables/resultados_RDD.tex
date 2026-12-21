@@ -1,0 +1,50 @@
+\begin{table}[t]
+\fontsize{11.0pt}{14.0pt}\selectfont
+\begin{tabular*}{787.5pt}{@{\extracolsep{\fill}}lcccc}
+\toprule
+ & \multicolumn{4}{c}{Variables dependientes} \\ 
+\cmidrule(lr){2-5}
+  & SGP prop\\'osito general & Uso del cr\\'edito (p.p.) & Desembolsos per c\\'apita & Recaudo per c\\'apita \\ 
+\midrule\addlinespace[2.5pt]
+\multicolumn{5}{>{\raggedright\arraybackslash}m{787.5pt}}{Modelo 1. Sin controles, sin EF} \\[2.5pt] 
+\midrule\addlinespace[2.5pt]
+Elegibilidad & 70.640,53*** & 2,09 & 6.827,70 & -14.253,33 \\ 
+ & (10.736,40) & (4,39) & (6.425,33) & (54.781,12) \\ 
+Observaciones & 2152 & 2060 & 2060 & 2148 \\ 
+R\texttwosuperior & 0.3399 & 0.0012 & 6.419e-04 & 0.0035 \\ 
+R\texttwosuperior ajustado & 0.3389 & -2.41e-04 & -8.163e-04 & 0.0021 \\ 
+\midrule\addlinespace[2.5pt]
+\multicolumn{5}{>{\raggedright\arraybackslash}m{787.5pt}}{Modelo 2. Sin controles, con EF} \\[2.5pt] 
+\midrule\addlinespace[2.5pt]
+Elegibilidad & 73.115,43*** & -1,04 & 3.404,80 & -3.029,09 \\ 
+ & (9.697,86) & (4,08) & (6.309,29) & (56.794,28) \\ 
+Observaciones & 2152 & 2060 & 2060 & 2148 \\ 
+R\texttwosuperior & 0.4298 & 0.1192 & 0.0715 & 0.0207 \\ 
+R\texttwosuperior ajustado & 0.4250 & 0.1114 & 0.0633 & 0.0125 \\ 
+\midrule\addlinespace[2.5pt]
+\multicolumn{5}{>{\raggedright\arraybackslash}m{787.5pt}}{Modelo 3. Con controles, sin EF} \\[2.5pt] 
+\midrule\addlinespace[2.5pt]
+Elegibilidad & 63.353,40*** & 3,41 & 6.482,47 & -19.922,90 \\ 
+ & (7.824,80) & (4,24) & (6.047,19) & (29.027,32) \\ 
+Observaciones & 2152 & 2060 & 2060 & 2148 \\ 
+R\texttwosuperior & 0.6840 & 0.0253 & 0.0305 & 0.6147 \\ 
+R\texttwosuperior ajustado & 0.6830 & 0.0219 & 0.0272 & 0.6134 \\ 
+\midrule\addlinespace[2.5pt]
+\multicolumn{5}{>{\raggedright\arraybackslash}m{787.5pt}}{Modelo 4. Con controles, con EF} \\[2.5pt] 
+\midrule\addlinespace[2.5pt]
+Elegibilidad & 65.656,20*** & 0,25 & 2.998,35 & -6.122,17 \\ 
+ & (6.623,56) & (3,96) & (5.863,44) & (29.873,91) \\ 
+Observaciones & 2152 & 2060 & 2060 & 2148 \\ 
+R\texttwosuperior & 0.7712 & 0.1393 & 0.1018 & 0.6371 \\ 
+R\texttwosuperior ajustado & 0.7689 & 0.1300 & 0.0921 & 0.6334 \\ 
+\bottomrule
+\end{tabular*}
+\begin{minipage}{\linewidth}
+* p < 0.1, ** p < 0.05, *** p < 0.01\\
+EF: efectos fijos de a\~no en RDD; efectos fijos de municipio y a\~no en DiD.\\
+Errores est\\'andar agrupados por municipio en RDD y DiD sin PSM, y por par emparejado en PSM-DiD.\\
+Variables monetarias en pesos constantes
+      de 2023 por habitante.\\
+\end{minipage}
+\end{table}
+

@@ -1,4 +1,4 @@
-# ESTADÍSTICAS DESCRIPTIVAS Y ANÁLISIS EXPLORATORIO
+################ MODELOS ECONOMÉTRICOS ################
 
 # LIMPIAR ENTORNO
 rm(list = ls())
@@ -26,7 +26,11 @@ paquetes <- c(
   "gt",         # Tablas descriptivas
   "patchwork",
   "webshot2",   # Exportación de tablas a PNG
-  "withr"       # Exportación de figuras
+  "withr",      # Exportación de figuras
+  "fixest",
+  "MatchIt",
+  "modelsummary",
+  "ggplot2"
 )
 
 paquetes_faltantes <- setdiff(paquetes, rownames(installed.packages()))
@@ -54,338 +58,752 @@ figures <- here::here("output", "figures")
 
 tables <- here::here("output", "tables")
 
-#############################################################################################
-
 # 1. Cargar la misma base de 03_descriptives
 base <- readRDS(here::here("data", "processed", "base.rds"))
 
-# 2. Seleccionar el período de estudio
-panel <- subset(base, ano %in% 2002:2023)
+################ BLOQUE 0. PREPARACIÓN DE LA BASE ################
 
+# 1. Preparar el panel
+datos <- base %>%
+  filter(
+    between(ano, 2002, 2023),
+    !is.na(codmpio),
+    is.finite(pobl_tot),
+    pobl_tot > 0
+  ) %>%
+  mutate(
+    uso_pp = dummy_credito * 100,
+    log_poblacion = log(pobl_tot),
+    funcionamiento_pc = g_func_real2023 * 1e6 / pobl_tot,
+    intereses_pc = g_int_deudap_real2023 * 1e6 / pobl_tot,
+    inversion_pc = inv_total_real2023 * 1e6 / pobl_tot,
+    sgp_pg_pc = sgp_propgeneraltot_real2023 * 1e6 / pobl_tot
+  )
 
-# PRIMER BLOQUE: USO DEL CRÉDITO
-############################# Primer modelo 
+# 3. Verificar la estructura del panel
+stopifnot(!anyDuplicated(datos[c("codmpio", "ano")]))
 
-# 3. Estimar el modelo con efectos fijos de municipio y año
-modelo_desembolsos <- fixest::feols(
-  desembolsos_pc_real2023 ~ sgp_pc_real2023 | codmpio + ano,
-  data = panel,
+# 4. Conservar el panel sin exigir todos los controles
+panel_fe <- datos
+
+panel_fe %>%
+  summarise(
+    observaciones = n(),
+    municipios = n_distinct(codmpio),
+    anio_inicial = min(ano),
+    anio_final = max(ano)
+  )
+
+################ BLOQUE 1. REGRESIÓN DISCONTINUA ################
+
+# 1. Parámetros del modelo
+umbral <- 25000
+ventana <- 5000
+
+# 2. Seleccionar municipios cercanos al umbral
+panel_rd <- datos %>%
+  filter(
+    between(ano, 2008, 2023),
+    abs(pobl_tot - umbral) < ventana
+  ) %>%
+  mutate(
+    xi = pobl_tot - umbral,
+    di = as.integer(pobl_tot < umbral)
+  )
+
+# 3. Modelo de uso del crédito
+rd_uso <- feols(
+  uso_pp ~ di * xi | ano,
+  data = panel_rd,
   vcov = ~codmpio
 )
 
-# 4. Revisar los resultados
-summary(modelo_desembolsos)
-
-# 5. Tabla de resultados
-
-estimacion <- fixest::coeftable(modelo_desembolsos)["sgp_pc_real2023", ]
-
-numero <- function(x, decimales = 0) {
-  formatC(x, format = "f", digits = decimales,
-          decimal.mark = ",", big.mark = ".")
-}
-
-p <- estimacion[4]
-estrellas <- if (p < 0.01) "***" else if (p < 0.05) "**" else if (p < 0.10) "*" else ""
-
-resultados <- data.frame(
-  Concepto = c(
-    "SGP por habitante", "",
-    "Efectos fijos de municipio", "Efectos fijos de año",
-    "Observaciones", "Municipios", "R² intra"
-  ),
-  Desembolsos = c(
-    numero(estimacion[1], 4),
-    paste0("(", numero(estimacion[2], 4), ")", estrellas),
-    "Sí", "Sí",
-    numero(stats::nobs(modelo_desembolsos)),
-    numero(modelo_desembolsos$fixef_sizes[["codmpio"]]),
-    numero(fixest::r2(modelo_desembolsos, "wr2"), 6)
-  )
-)
-
-tabla <- gt::gt(resultados) |>
-  gt::tab_header(
-    title = "Tabla 1. SGP y desembolsos de crédito municipal, 2002–2023",
-    subtitle = "Estimación de panel con efectos fijos"
-  ) |>
-  gt::cols_label(
-    Concepto = "Concepto",
-    Desembolsos = "Desembolsos de crédito por habitante"
-  ) |>
-  gt::cols_align(align = "center", columns = Desembolsos) |>
-  gt::tab_options(
-    table.font.size = gt::px(13),
-    heading.title.font.size = gt::px(15),
-    heading.subtitle.font.size = gt::px(12),
-    data_row.padding = gt::px(2),
-    column_labels.padding = gt::px(4),
-    source_notes.font.size = gt::px(11),
-    table.border.top.style = "none",
-    table.border.bottom.style = "none",
-    table_body.hlines.style = "none",
-    column_labels.border.top.color = "black",
-    column_labels.border.bottom.color = "black",
-    table_body.border.bottom.color = "black"
-  ) |>
-  gt::tab_source_note(
-    paste(
-      "Errores estándar agrupados por municipio, entre paréntesis.",
-      "*** p < 0,01, ** p < 0,05, * p < 0,10."
-    )
-  )
-
-tabla
-
-# 6. Guardar la tabla de resultados
-tables <- here::here("output", "tables")
-dir.create(tables, recursive = TRUE, showWarnings = FALSE)
-
-gt::gtsave(
-  data = tabla,
-  filename = "tabla_01_sgp_desembolsos.png",
-  path = tables
-)
-
-############################# Segundo modelo 
-
-# 7. Verificar la variable de uso del crédito
-with(panel, table(
-  dummy_credito,
-  desembolso_positivo = finan_credito_desemb_real2023 > 0,
-  useNA = "ifany"
-))
-
-# 8. Estimar la probabilidad de registrar algún desembolso
-modelo_uso_credito <- fixest::feols(
-  dummy_credito ~ sgp_pc_real2023 | codmpio + ano,
-  data = panel,
+# 4. Modelo de desembolsos por habitante
+rd_desembolsos <- feols(
+  desembolsos_pc_real2023 ~ di * xi | ano,
+  data = panel_rd,
   vcov = ~codmpio
 )
 
-summary(modelo_uso_credito)
-
-# 9. Tabla del modelo de uso del crédito
-
-estimacion_uso <- fixest::coeftable(modelo_uso_credito)["sgp_pc_real2023", ]
-
-estrellas_uso <- if (estimacion_uso[4] < 0.01) {
-  "***"
-} else if (estimacion_uso[4] < 0.05) {
-  "**"
-} else if (estimacion_uso[4] < 0.10) {
-  "*"
-} else {
-  ""
-}
-
-cientifico <- function(x) {
-  formatC(x, format = "e", digits = 2, decimal.mark = ",")
-}
-
-resultados_uso <- data.frame(
-  Concepto = c(
-    "SGP por habitante", "",
-    "Efectos fijos de municipio", "Efectos fijos de año",
-    "Observaciones", "Municipios", "R² intra"
-  ),
-  Uso_credito = c(
-    cientifico(estimacion_uso[1]),
-    paste0("(", cientifico(estimacion_uso[2]), ")", estrellas_uso),
-    "Sí", "Sí",
-    numero(stats::nobs(modelo_uso_credito)),
-    numero(modelo_uso_credito$fixef_sizes[["codmpio"]]),
-    numero(fixest::r2(modelo_uso_credito, "wr2"), 6)
-  )
-)
-
-tabla_uso <- gt::gt(resultados_uso) |>
-  gt::tab_header(
-    title = "Tabla 2. SGP y uso del crédito municipal, 2002–2023",
-    subtitle = "Modelo lineal de probabilidad con efectos fijos"
-  ) |>
-  gt::cols_label(
-    Uso_credito = "Probabilidad de registrar un desembolso"
-  ) |>
-  gt::cols_align(align = "center", columns = Uso_credito) |>
-  gt::tab_options(
-    table.font.size = gt::px(13),
-    heading.title.font.size = gt::px(15),
-    heading.subtitle.font.size = gt::px(12),
-    data_row.padding = gt::px(2),
-    column_labels.padding = gt::px(4),
-    source_notes.font.size = gt::px(11),
-    table.border.top.style = "none",
-    table.border.bottom.style = "none",
-    table_body.hlines.style = "none",
-    column_labels.border.top.color = "black",
-    column_labels.border.bottom.color = "black",
-    table_body.border.bottom.color = "black"
-  ) |>
-  gt::tab_source_note(
-    paste(
-      "Errores estándar agrupados por municipio, entre paréntesis.",
-      "*** p < 0,01, ** p < 0,05, * p < 0,10."
-    )
-  )
-
-tables <- here::here("output", "tables")
-dir.create(tables, recursive = TRUE, showWarnings = FALSE)
-
-gt::gtsave(
-  data = tabla_uso,
-  filename = "tabla_02_sgp_uso_credito.png",
-  path = tables
-)
-
-tabla_uso
-
-############################# Tercer modelo 
-# 10. Desembolsos por habitante entre municipios-año con crédito
-modelo_monto_positivo <- fixest::feols(
-  desembolsos_pc_real2023 ~ sgp_pc_real2023 | codmpio + ano,
-  data = subset(panel, dummy_credito == 1),
+# 5. Modelo de recaudo tributario por habitante
+rd_recaudo <- feols(
+  recaudo_tributario_pc_real2023 ~ di * xi | ano,
+  data = panel_rd,
   vcov = ~codmpio
 )
 
-summary(modelo_monto_positivo)
-
-# 11. Tabla del monto desembolsado entre quienes usaron crédito
-estimacion_monto <- fixest::coeftable(modelo_monto_positivo)["sgp_pc_real2023", ]
-
-p_monto <- estimacion_monto[4]
-estrellas_monto <- if (p_monto < 0.01) {
-  "***"
-} else if (p_monto < 0.05) {
-  "**"
-} else if (p_monto < 0.10) {
-  "*"
-} else {
-  ""
-}
-
-resultados_monto <- data.frame(
-  Concepto = resultados_uso$Concepto,
-  Monto = c(
-    numero(estimacion_monto[1], 4),
-    paste0("(", numero(estimacion_monto[2], 4), ")", estrellas_monto),
-    "Sí", "Sí",
-    numero(stats::nobs(modelo_monto_positivo)),
-    numero(modelo_monto_positivo$fixef_sizes[["codmpio"]]),
-    numero(fixest::r2(modelo_monto_positivo, "wr2"), 6)
-  )
-)
-
-tabla_monto <- gt::gt(resultados_monto) |>
-  gt::tab_header(
-    title = "Tabla 3. SGP y monto desembolsado entre quienes usaron crédito",
-    subtitle = "Panel con efectos fijos de municipio y año, 2002–2023"
-  ) |>
-  gt::cols_label(Monto = "Desembolsos de crédito por habitante") |>
-  gt::cols_align(align = "center", columns = Monto) |>
-  gt::tab_options(
-    table.font.size = gt::px(13),
-    heading.title.font.size = gt::px(15),
-    heading.subtitle.font.size = gt::px(12),
-    data_row.padding = gt::px(2),
-    column_labels.padding = gt::px(4),
-    source_notes.font.size = gt::px(11),
-    table.border.top.style = "none",
-    table.border.bottom.style = "none",
-    table_body.hlines.style = "none",
-    column_labels.border.top.color = "black",
-    column_labels.border.bottom.color = "black",
-    table_body.border.bottom.color = "black"
-  ) |>
-  gt::tab_source_note(
-    paste(
-      "Muestra de municipios-año con desembolsos positivos.",
-      "Errores estándar agrupados por municipio, entre paréntesis.",
-      "*** p < 0,01, ** p < 0,05, * p < 0,10."
-    )
-  )
-
-gt::gtsave(
-  data = tabla_monto,
-  filename = "tabla_03_sgp_monto_positivo.png",
-  path = tables
-)
-
-tabla_monto
-
-
-
-# SEGUNDO BLOQUE: INDICADOR DE SOSTENIBILDIAD
-
-# 12. Modelo de sostenibilidad aproximada de la deuda
-modelo_sostenibilidad <- fixest::feols(
-  sostenibilidad_proxy ~ sgp_pc_real2023 | codmpio + ano,
-  data = panel,
+# 6. Verificar la discontinuidad en las transferencias
+rd_sgp_pg <- feols(
+  sgp_pg_pc ~ di * xi | ano,
+  data = panel_rd,
   vcov = ~codmpio
 )
 
-summary(modelo_sostenibilidad)
+# 7. Revisar resultados
+etable(rd_uso, rd_desembolsos, rd_recaudo)
 
-# 13. Tabla del modelo de sostenibilidad
-estimacion_sost <- fixest::coeftable(modelo_sostenibilidad)["sgp_pc_real2023", ]
-p_sost <- estimacion_sost[4]
+summary(rd_sgp_pg)
 
-estrellas_sost <- if (p_sost < 0.01) {
-  "***"
-} else if (p_sost < 0.05) {
-  "**"
-} else if (p_sost < 0.10) {
-  "*"
-} else {
-  ""
-}
+################ BLOQUE 2. PSM-DID ################
 
-resultados_sost <- data.frame(
-  Concepto = resultados_uso$Concepto,
-  Sostenibilidad = c(
-    cientifico(estimacion_sost[1]),
-    paste0("(", cientifico(estimacion_sost[2]), ")", estrellas_sost),
-    "Sí", "Sí",
-    numero(stats::nobs(modelo_sostenibilidad)),
-    numero(modelo_sostenibilidad$fixef_sizes[["codmpio"]]),
-    numero(fixest::r2(modelo_sostenibilidad, "wr2"), 6)
-  )
-)
-
-tabla_sost <- gt::gt(resultados_sost) |>
-  gt::tab_header(
-    title = "Tabla 4. SGP y sostenibilidad aproximada de la deuda, 2002–2023",
-    subtitle = "Estimación de panel con efectos fijos"
-  ) |>
-  gt::cols_label(Sostenibilidad = "Deuda / ingresos corrientes previos (%)") |>
-  gt::cols_align(align = "center", columns = Sostenibilidad) |>
-  gt::tab_options(
-    table.font.size = gt::px(13),
-    heading.title.font.size = gt::px(15),
-    heading.subtitle.font.size = gt::px(12),
-    data_row.padding = gt::px(2),
-    column_labels.padding = gt::px(4),
-    source_notes.font.size = gt::px(11),
-    table.border.top.style = "none",
-    table.border.bottom.style = "none",
-    table_body.hlines.style = "none",
-    column_labels.border.top.color = "black",
-    column_labels.border.bottom.color = "black",
-    table_body.border.bottom.color = "black"
-  ) |>
-  gt::tab_source_note(
-    paste(
-      "La variable dependiente usa una aproximación al saldo de deuda.",
-      "Errores estándar agrupados por municipio, entre paréntesis.",
-      "*** p < 0,01, ** p < 0,05, * p < 0,10."
+# 1. Características municipales anteriores a la reforma
+base_psm <- datos %>%
+  filter(
+    ano == 2005,
+    abs(pobl_tot - umbral) < ventana
+  ) %>%
+  transmute(
+    codmpio,
+    tratado = as.integer(pobl_tot < umbral),
+    distancia = abs(pobl_tot - umbral),
+    nbi,
+    indrural,
+    sgp_pc_real2023,
+    recaudo_tributario_pc_real2023
+  ) %>%
+  filter(
+    if_all(
+      c(nbi, indrural, sgp_pc_real2023,
+        recaudo_tributario_pc_real2023),
+      is.finite
     )
   )
 
-gt::gtsave(
-  data = tabla_sost,
-  filename = "tabla_04_sgp_sostenibilidad.png",
-  path = tables
+# 2. Emparejamiento por puntaje de propensión
+psm <- matchit(
+  tratado ~ nbi + indrural + distancia +
+    sgp_pc_real2023 + recaudo_tributario_pc_real2023,
+  data = base_psm,
+  method = "nearest",
+  distance = "glm",
+  link = "linear.logit",
+  discard = "both",
+  replace = FALSE,
+  caliper = 0.2,
+  ratio = 1
 )
 
-tabla_sost
+# 3. Revisar el balance del emparejamiento
+summary(psm)
 
+# 4. Recuperar los municipios emparejados
+emparejados <- match.data(psm) %>%
+  select(codmpio, tratado, weights, subclass)
+
+# 5. Construir el panel antes y después de la reforma
+panel_did <- datos %>%
+  inner_join(emparejados, by = "codmpio") %>%
+  filter(
+    between(ano, 2002, 2023),
+    ano != 2007
+  ) %>%
+  mutate(
+    post = as.integer(ano >= 2008),
+    did = tratado * post
+  )
+
+# 6. Modelo de uso del crédito
+did_uso <- feols(
+  uso_pp ~ did | codmpio + ano,
+  data = panel_did,
+  weights = ~weights,
+  vcov = ~subclass
+)
+
+# 7. Modelo de desembolsos por habitante
+did_desembolsos <- feols(
+  desembolsos_pc_real2023 ~ did | codmpio + ano,
+  data = panel_did,
+  weights = ~weights,
+  vcov = ~subclass
+)
+
+# 8. Modelo de recaudo tributario por habitante
+did_recaudo <- feols(
+  recaudo_tributario_pc_real2023 ~ did | codmpio + ano,
+  data = panel_did,
+  weights = ~weights,
+  vcov = ~subclass
+)
+
+# 9. Verificar el cambio diferencial en las transferencias
+did_sgp_pg <- feols(
+  sgp_pg_pc ~ did | codmpio + ano,
+  data = panel_did,
+  weights = ~weights,
+  vcov = ~subclass
+)
+
+# 10. Revisar resultados
+etable(did_uso, did_desembolsos, did_recaudo)
+
+summary(did_sgp_pg)
+
+################ BLOQUE 3. CONTROLES PREDETERMINADOS ################
+
+controles_2005 <- datos %>%
+  filter(ano == 2005) %>%
+  transmute(
+    codmpio,
+    nbi_2005 = nbi,
+    rural_2005 = indrural,
+    sgp_2005 = sgp_pc_real2023,
+    recaudo_2005 = recaudo_tributario_pc_real2023,
+    distancia_2005 = abs(pobl_tot - umbral)
+  ) %>%
+  filter(
+    if_all(
+      c(nbi_2005, rural_2005, sgp_2005,
+        recaudo_2005, distancia_2005),
+      is.finite
+    )
+  )
+
+# Muestra comparable para RDD
+rd_est <- panel_rd %>%
+  inner_join(controles_2005, by = "codmpio")
+
+# Muestra DiD sin emparejamiento
+did_sin_psm <- datos %>%
+  inner_join(
+    base_psm %>% select(codmpio, tratado),
+    by = "codmpio"
+  ) %>%
+  inner_join(controles_2005, by = "codmpio") %>%
+  filter(ano != 2007) %>%
+  mutate(
+    post = as.integer(ano >= 2008),
+    did = tratado * post
+  )
+
+# Muestra DiD con emparejamiento
+did_con_psm <- panel_did %>%
+  inner_join(controles_2005, by = "codmpio")
+
+# Revisar tamaño de las muestras
+n_distinct(rd_est$codmpio)
+n_distinct(did_sin_psm$codmpio)
+n_distinct(did_con_psm$codmpio)
+
+################ BLOQUE 4. ESPECIFICACIONES RDD ################
+
+# 1. Sin controles y sin efectos fijos
+rd1 <- feols(
+  c(sgp_pg_pc, uso_pp, desembolsos_pc_real2023,
+    recaudo_tributario_pc_real2023) ~ di * xi,
+  data = rd_est,
+  vcov = ~codmpio
+)
+
+# 2. Sin controles y con efectos fijos de año
+rd2 <- feols(
+  c(sgp_pg_pc, uso_pp, desembolsos_pc_real2023,
+    recaudo_tributario_pc_real2023) ~ di * xi | ano,
+  data = rd_est,
+  vcov = ~codmpio
+)
+
+# 3. Con controles y sin efectos fijos
+rd3 <- feols(
+  c(sgp_pg_pc, uso_pp, desembolsos_pc_real2023,
+    recaudo_tributario_pc_real2023) ~ di * xi +
+    nbi_2005 + rural_2005 + sgp_2005 + recaudo_2005,
+  data = rd_est,
+  vcov = ~codmpio
+)
+
+# 4. Con controles y efectos fijos de año
+rd4 <- feols(
+  c(sgp_pg_pc, uso_pp, desembolsos_pc_real2023,
+    recaudo_tributario_pc_real2023) ~ di * xi +
+    nbi_2005 + rural_2005 + sgp_2005 + recaudo_2005 |
+    ano,
+  data = rd_est,
+  vcov = ~codmpio
+)
+
+# Revisar resultados
+etable(rd1)
+etable(rd2)
+etable(rd3)
+etable(rd4)
+
+################ BLOQUE 5. DID SIN PSM ################
+
+# 1. Sin controles y sin efectos fijos
+did1 <- feols(
+  c(sgp_pg_pc, uso_pp, desembolsos_pc_real2023,
+    recaudo_tributario_pc_real2023) ~ tratado + post + did,
+  data = did_sin_psm,
+  vcov = ~codmpio
+)
+
+# 2. Sin controles y con efectos fijos
+did2 <- feols(
+  c(sgp_pg_pc, uso_pp, desembolsos_pc_real2023,
+    recaudo_tributario_pc_real2023) ~ did |
+    codmpio + ano,
+  data = did_sin_psm,
+  vcov = ~codmpio
+)
+
+# 3. Con controles y sin efectos fijos
+did3 <- feols(
+  c(sgp_pg_pc, uso_pp, desembolsos_pc_real2023,
+    recaudo_tributario_pc_real2023) ~ tratado + did +
+    post * (nbi_2005 + rural_2005 + sgp_2005 +
+              recaudo_2005 + distancia_2005),
+  data = did_sin_psm,
+  vcov = ~codmpio
+)
+
+# 4. Con controles y efectos fijos
+did4 <- feols(
+  c(sgp_pg_pc, uso_pp, desembolsos_pc_real2023,
+    recaudo_tributario_pc_real2023) ~ did +
+    post:(nbi_2005 + rural_2005 + sgp_2005 +
+            recaudo_2005 + distancia_2005) |
+    codmpio + ano,
+  data = did_sin_psm,
+  vcov = ~codmpio
+)
+
+# Revisar resultados
+etable(did1)
+etable(did2)
+etable(did3)
+etable(did4)
+
+################ BLOQUE 6. DID CON PSM ################
+
+# 1. Sin controles adicionales y sin efectos fijos
+psm1 <- feols(
+  c(sgp_pg_pc, uso_pp, desembolsos_pc_real2023,
+    recaudo_tributario_pc_real2023) ~ tratado + post + did,
+  data = did_con_psm,
+  weights = ~weights,
+  vcov = ~subclass
+)
+
+# 2. Sin controles adicionales y con efectos fijos
+psm2 <- feols(
+  c(sgp_pg_pc, uso_pp, desembolsos_pc_real2023,
+    recaudo_tributario_pc_real2023) ~ did |
+    codmpio + ano,
+  data = did_con_psm,
+  weights = ~weights,
+  vcov = ~subclass
+)
+
+# 3. Con controles adicionales y sin efectos fijos
+psm3 <- feols(
+  c(sgp_pg_pc, uso_pp, desembolsos_pc_real2023,
+    recaudo_tributario_pc_real2023) ~ tratado + did +
+    post * (nbi_2005 + rural_2005 + sgp_2005 +
+              recaudo_2005 + distancia_2005),
+  data = did_con_psm,
+  weights = ~weights,
+  vcov = ~subclass
+)
+
+# 4. Con controles adicionales y efectos fijos
+psm4 <- feols(
+  c(sgp_pg_pc, uso_pp, desembolsos_pc_real2023,
+    recaudo_tributario_pc_real2023) ~ did +
+    post:(nbi_2005 + rural_2005 + sgp_2005 +
+            recaudo_2005 + distancia_2005) |
+    codmpio + ano,
+  data = did_con_psm,
+  weights = ~weights,
+  vcov = ~subclass
+)
+
+# Revisar resultados
+etable(psm1)
+etable(psm2)
+etable(psm3)
+etable(psm4)
+
+################ BLOQUE 7. TENDENCIAS PARALELAS ################
+# 1. Preparar datos
+datos_graficos <- datos_eventos %>%
+  mutate(
+    tiempo_relativo = ano - 2008,
+    metodologia = case_when(
+      metodologia %in% c("Sin PSM", "DiD sin PSM") ~ "DiD sin PSM",
+      metodologia %in% c("Con PSM", "DiD con PSM") ~ "DiD con PSM"
+    )
+  )
+
+# 2. Definir variables y etiquetas
+variables <- c(
+  "SGP de propósito general",
+  "Uso del crédito",
+  "Desembolsos per cápita",
+  "Recaudo per cápita"
+)
+
+etiquetas <- c(
+  "SGP por habitante (pesos de 2023)",
+  "Uso del crédito (p.p.)",
+  "Desembolsos por habitante (pesos de 2023)",
+  "Recaudo por habitante (pesos de 2023)"
+)
+
+archivos <- c(
+  "event_study_sgp",
+  "event_study_uso_credito",
+  "event_study_desembolsos",
+  "event_study_recaudo"
+)
+
+# 3. Formato gráfico del taller
+dibujar_evento <- function(df, etiqueta, metodo, limites_y, ventana) {
+  
+  par(
+    mar = c(4.5, 5.5, 2.5, 1.5),
+    mgp = c(2.8, 0.7, 0),
+    tcl = -0.25,
+    bg = "white",
+    family = "sans"
+  )
+  
+  color <- "#19576B"
+  
+  marcas_x <- seq(ventana[1], ventana[2], by = 2)
+  marcas_y <- pretty(limites_y, n = 5)
+  
+  # Crear panel vacío
+  plot(
+    df$tiempo_relativo,
+    df$estimate,
+    type = "n",
+    xlim = ventana + c(-0.4, 0.4),
+    ylim = limites_y,
+    axes = FALSE,
+    xlab = "Años relativos al tratamiento (referencia: 2006)",
+    ylab = etiqueta,
+    main = metodo,
+    cex.main = 1,
+    cex.lab = 0.9
+  )
+  
+  # Cuadrícula punteada
+  abline(
+    v = marcas_x,
+    h = marcas_y,
+    col = "grey85",
+    lty = 3,
+    lwd = 0.8
+  )
+  
+  # Línea horizontal de efecto nulo
+  abline(h = 0, col = "black", lwd = 0.8)
+  
+  # Inicio del tratamiento
+  abline(v = 0, col = "black", lty = 2, lwd = 0.8)
+  
+  # Intervalos de confianza
+  segmentos <- df %>%
+    filter(
+      is.finite(conf.low),
+      is.finite(conf.high),
+      conf.high > conf.low
+    )
+  
+  arrows(
+    x0 = segmentos$tiempo_relativo,
+    y0 = segmentos$conf.low,
+    x1 = segmentos$tiempo_relativo,
+    y1 = segmentos$conf.high,
+    code = 3,
+    angle = 90,
+    length = 0.025,
+    col = color,
+    lwd = 0.7,
+    lty = 2
+  )
+  
+  # Puntos estimados
+  points(
+    df$tiempo_relativo,
+    df$estimate,
+    pch = 16,
+    col = color,
+    cex = 0.65
+  )
+  
+  # Eje horizontal
+  axis(
+    side = 1,
+    at = marcas_x,
+    cex.axis = 0.8
+  )
+  
+  # Eje vertical
+  axis(
+    side = 2,
+    at = marcas_y,
+    labels = format(
+      marcas_y,
+      big.mark = ".",
+      decimal.mark = ",",
+      scientific = FALSE,
+      trim = TRUE
+    ),
+    las = 1,
+    cex.axis = 0.8
+  )
+  
+  # Marco rectangular
+  box(col = "grey25", lwd = 0.8)
+}
+
+# 4. Crear gráficos por variable y metodología
+for (i in seq_along(variables)) {
+  
+  for (ventana in list(c(-6, 6), c(-6, 15))) {
+    
+    datos_variable <- datos_graficos %>%
+      filter(
+        variable == variables[i],
+        between(tiempo_relativo, ventana[1], ventana[2])
+      )
+    
+    # Misma escala vertical para ambas metodologías
+    limites_y <- range(
+      pretty(
+        range(
+          c(
+            0,
+            datos_variable$conf.low,
+            datos_variable$conf.high
+          ),
+          na.rm = TRUE
+        )
+      )
+    )
+    
+    for (metodo in c("DiD sin PSM", "DiD con PSM")) {
+      
+      df <- datos_variable %>%
+        filter(metodologia == metodo)
+      
+      sufijo <- ifelse(
+        metodo == "DiD sin PSM",
+        "_sin_psm",
+        "_con_psm"
+      )
+      
+      periodo <- ifelse(
+        ventana[2] == 15,
+        "_completo",
+        ""
+      )
+      
+      nombre <- paste0(archivos[i], sufijo, periodo)
+      
+      # Visualizar
+      dibujar_evento(
+        df, etiquetas[i], metodo, limites_y, ventana
+      )
+      
+      # Exportar PNG
+      withr::with_png(
+        file.path(figures, paste0(nombre, ".png")),
+        dibujar_evento(
+          df, etiquetas[i], metodo, limites_y, ventana
+        ),
+        width = 6.5,
+        height = 4.5,
+        units = "in",
+        res = 300
+      )
+      
+      # Exportar PDF
+      withr::with_pdf(
+        file.path(figures, paste0(nombre, ".pdf")),
+        dibujar_evento(
+          df, etiquetas[i], metodo, limites_y, ventana
+        ),
+        width = 6.5,
+        height = 4.5
+      )
+    }
+  }
+}
+
+
+################ BLOQUE 8. TABLAS DE RESULTADOS ################
+
+# 1. Encabezados de las variables dependientes
+columnas <- c(
+  "SGP propósito general",
+  "Uso del crédito (p.p.)",
+  "Desembolsos per cápita",
+  "Recaudo per cápita"
+)
+
+# Asignar encabezados a cada conjunto de modelos
+nombrar <- function(modelo) {
+  setNames(as.list(modelo), columnas)
+}
+
+# 2. Organizar los resultados del RDD
+resultados_rd <- list(
+  "Modelo 1. Sin controles, sin EF" = nombrar(rd1),
+  "Modelo 2. Sin controles, con EF" = nombrar(rd2),
+  "Modelo 3. Con controles, sin EF" = nombrar(rd3),
+  "Modelo 4. Con controles, con EF" = nombrar(rd4)
+)
+
+# 3. Organizar los resultados del DiD sin PSM
+resultados_did <- list(
+  "Modelo 1. Sin controles, sin EF" = nombrar(did1),
+  "Modelo 2. Sin controles, con EF" = nombrar(did2),
+  "Modelo 3. Con controles, sin EF" = nombrar(did3),
+  "Modelo 4. Con controles, con EF" = nombrar(did4)
+)
+
+# 4. Organizar los resultados del DiD con PSM
+resultados_psm <- list(
+  "Modelo 1. Sin controles adicionales, sin EF" = nombrar(psm1),
+  "Modelo 2. Sin controles adicionales, con EF" = nombrar(psm2),
+  "Modelo 3. Con controles adicionales, sin EF" = nombrar(psm3),
+  "Modelo 4. Con controles adicionales, con EF" = nombrar(psm4)
+)
+
+# 5. Comparar los modelos completos
+resultados_comparativos <- list(
+  "Panel A. RDD" = nombrar(rd4),
+  "Panel B. DiD sin PSM" = nombrar(did4),
+  "Panel C. DiD con PSM" = nombrar(psm4)
+)
+
+# 6. Formato común para todas las tablas
+crear_tabla <- function(modelos) {
+  
+  modelsummary(
+    modelos,
+    shape = "rbind",
+    output = "gt",
+    
+    coef_map = c(
+      di = "Elegibilidad",
+      did = "Elegibilidad × Posterior"
+    ),
+    
+    statistic = "({std.error})",
+    stars = c("*" = 0.10, "**" = 0.05, "***" = 0.01),
+    
+    fmt = function(x) {
+      formatC(
+        x,
+        format = "f",
+        digits = 2,
+        decimal.mark = ",",
+        big.mark = "."
+      )
+    },
+    
+    gof_map = data.frame(
+      raw = c(
+        "nobs",
+        "r.squared",
+        "adj.r.squared"
+      ),
+      clean = c(
+        "Observaciones",
+        "R²",
+        "R² ajustado"
+      ),
+      fmt = c(0, 4, 4)
+    )
+  ) %>%
+    gt::tab_spanner(
+      label = "Variables dependientes",
+      columns = tidyselect::all_of(columnas)
+    ) %>%
+    gt::tab_options(
+      table.font.names = "Times New Roman",
+      table.font.size = gt::px(15),
+      table.width = gt::px(1050),
+      
+      column_labels.font.weight = "bold",
+      row_group.font.weight = "bold",
+      
+      data_row.padding = gt::px(3),
+      
+      table.border.top.color = "black",
+      table.border.top.width = gt::px(2),
+      column_labels.border.bottom.color = "black",
+      row_group.border.top.color = "black",
+      row_group.border.bottom.style = "none",
+      
+      table_body.hlines.style = "none",
+      table_body.vlines.style = "none",
+      
+      table.border.bottom.color = "black",
+      table.border.bottom.width = gt::px(2),
+      
+      source_notes.font.size = gt::px(12)
+    ) %>%
+    gt::tab_source_note(
+      paste(
+        "EF: efectos fijos de año en RDD;",
+        "efectos fijos de municipio y año en DiD."
+      )
+    ) %>%
+    gt::tab_source_note(
+      paste(
+        "Errores estándar agrupados por municipio",
+        "en RDD y DiD sin PSM, y por par emparejado",
+        "en PSM-DiD."
+      )
+    ) %>%
+    gt::tab_source_note(
+      "Variables monetarias en pesos constantes
+      de 2023 por habitante."
+    )
+}
+
+# 7. Crear las cuatro tablas
+tabla_rd <- crear_tabla(resultados_rd)
+tabla_did <- crear_tabla(resultados_did)
+tabla_psm <- crear_tabla(resultados_psm)
+tabla_comparativa <- crear_tabla(resultados_comparativos)
+
+# 8. Visualizar
+tabla_rd
+tabla_did
+tabla_psm
+tabla_comparativa
+
+# 9. Exportar
+tablas_finales <- list(
+  "resultados_RDD" = tabla_rd,
+  "resultados_DiD_sin_PSM" = tabla_did,
+  "resultados_DiD_con_PSM" = tabla_psm,
+  "comparacion_metodologias" = tabla_comparativa
+)
+
+for (nombre in names(tablas_finales)) {
+  
+  gt::gtsave(
+    tablas_finales[[nombre]],
+    filename = paste0(nombre, ".png"),
+    path = tables
+  )
+  
+  gt::gtsave(
+    tablas_finales[[nombre]],
+    filename = paste0(nombre, ".tex"),
+    path = tables
+  )
+  
+  gt::gtsave(
+    tablas_finales[[nombre]],
+    filename = paste0(nombre, ".html"),
+    path = tables
+  )
+}

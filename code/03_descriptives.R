@@ -26,7 +26,8 @@ paquetes <- c(
   "gt",         # Tablas descriptivas
   "patchwork",
   "webshot2",   # Exportación de tablas a PNG
-  "withr"       # Exportación de figuras
+  "withr",      # Exportación de figuras
+  "ggrepel"     # Etiquetas de la serie de desembolsos
 )
 
 paquetes_faltantes <- setdiff(paquetes, rownames(installed.packages()))
@@ -38,7 +39,7 @@ if (length(paquetes_faltantes) > 0) {
   )
 }
 
-# usa maps a través de ggplot2::map_data().
+# Cargar paquetes; maps se usa mediante ggplot2::map_data().
 invisible(
   lapply(setdiff(paquetes, "maps"), library, character.only = TRUE)
 )
@@ -54,15 +55,165 @@ figures <- here::here("output", "figures")
 
 tables <- here::here("output", "tables")
 
-# IMPORTAR BASES 
+dir.create(figures, recursive = TRUE, showWarnings = FALSE)
+dir.create(tables, recursive = TRUE, showWarnings = FALSE)
+
+# IMPORTAR BASES
 base <- readRDS(
   file.path(processed, "base.rds")
 )
 
 names(base)
 
+# 1. CONFIGURACIÓN GRÁFICA COMÚN ============================================
 
-################ PRIMERA PARTE: ESTADÍSTICAS DESCRIPTIVAS
+# Paleta de la tesis. Los mapas conservan paletas específicas para
+# distinguir las categorías del IDF, sin cambiar sus límites.
+paleta_tesis <- c(
+  azul = "#244A7D",
+  gris = "#808080",
+  gris_claro = "#A3ABB5",
+  dorado = "#B8860B",
+  texto = "#333333",
+  texto_secundario = "#555555"
+)
+
+# Mantener el color de cada componente del SGP en ambas figuras.
+paleta_sgp <- c(
+  "Educación"                         = "#244A7D",
+  "Salud"                             = "#2C659F",
+  "Agua potable y saneamiento básico" = "#76A9D2",
+  "Propósito general"                 = "#A3ABB5",
+  "Asignaciones especiales"           = "#D4D9DF"
+)
+
+# Misma paleta y orden para las figuras del IDF por año.
+paleta_anios_idf <- c(
+  "2021" = "#B9BEC6",
+  "2022" = "#7185A2",
+  "2023" = "#244A7D"
+)
+
+# Tema común: fondo blanco, sin ninguna grilla, tipografía sans serif.
+tema_tesis <- ggplot2::theme_minimal(
+  base_size = 12,
+  base_family = "sans"
+) +
+  ggplot2::theme(
+    text = element_text(family = "sans", colour = paleta_tesis[["texto"]]),
+    plot.title = element_blank(),
+    plot.subtitle = element_blank(),
+    
+    panel.grid = element_blank(),
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank(),
+    panel.grid.major.x = element_blank(),
+    panel.grid.major.y = element_blank(),
+    panel.grid.minor.x = element_blank(),
+    panel.grid.minor.y = element_blank(),
+    
+    panel.border = element_blank(),
+    # Ejes visibles, sin cuadrículas.
+    axis.line = element_line(colour = "#555555", linewidth = 0.3),
+    axis.line.x = element_line(colour = "#555555", linewidth = 0.3),
+    axis.line.y = element_line(colour = "#555555", linewidth = 0.3),
+    axis.ticks = element_line(colour = "#555555", linewidth = 0.3),
+    axis.ticks.length = grid::unit(2, "mm"),
+    
+    axis.text.x = element_text(
+      size = 10, colour = paleta_tesis[["texto_secundario"]],
+      margin = margin(t = 5)
+    ),
+    axis.text.y = element_text(
+      size = 10, colour = paleta_tesis[["texto_secundario"]],
+      margin = margin(r = 5)
+    ),
+    axis.title.x = element_text(size = 11, margin = margin(t = 8)),
+    axis.title.y = element_text(size = 11, margin = margin(r = 10)),
+    
+    legend.position = "bottom",
+    legend.text = element_text(size = 10),
+    legend.title = element_text(size = 10),
+    legend.background = element_blank(),
+    legend.key = element_blank(),
+    legend.key.width = grid::unit(0.7, "cm"),
+    
+    strip.background = element_blank(),
+    strip.text = element_text(size = 10, face = "bold"),
+    panel.spacing = grid::unit(0.8, "lines"),
+    
+    plot.caption = element_text(
+      hjust = 0, size = 9,
+      colour = paleta_tesis[["texto_secundario"]],
+      lineheight = 1.15, margin = margin(t = 10)
+    ),
+    plot.caption.position = "plot",
+    panel.background = element_rect(fill = "white", colour = NA),
+    plot.background = element_rect(fill = "white", colour = NA),
+    plot.margin = margin(8, 12, 8, 8)
+  )
+
+# Variante cartográfica: mismo tema, sin coordenadas en los ejes.
+tema_mapa_tesis <- tema_tesis +
+  theme(
+    axis.line = element_blank(),
+    axis.line.x = element_blank(),
+    axis.line.y = element_blank(),
+    axis.ticks = element_blank(),
+    axis.ticks.length = grid::unit(0, "mm"),
+    axis.text.x = element_blank(),
+    axis.text.y = element_blank(),
+    axis.title.x = element_blank(),
+    axis.title.y = element_blank(),
+    legend.position = "right",
+    legend.key.size = grid::unit(4, "mm")
+  )
+
+# Variante para las barras agrupadas del IDF.
+tema_paneles_tesis <- tema_tesis +
+  theme(
+    axis.text.x = element_text(size = 8),
+    strip.placement = "outside",
+    strip.text.x = element_text(margin = margin(t = 7, b = 4)),
+    legend.position = "none"
+  )
+
+mostrar_figuras <- interactive()
+
+guardar_figura <- function(filename, plot, width, height, dpi = 300) {
+  ruta_pdf <- paste0(tools::file_path_sans_ext(filename), ".pdf")
+  
+  ggplot2::ggsave(
+    filename = ruta_pdf,
+    plot = plot,
+    device = grDevices::cairo_pdf,
+    width = width, height = height, units = "in", bg = "white"
+  )
+  
+  if (tolower(tools::file_ext(filename)) == "png") {
+    ggplot2::ggsave(
+      filename = filename, plot = plot,
+      width = width, height = height, units = "in",
+      dpi = dpi, bg = "white"
+    )
+  }
+  
+  if (mostrar_figuras) {
+    tryCatch(
+      print(plot),
+      error = function(e) message(
+        "No se pudo mostrar la figura en RStudio: ", conditionMessage(e),
+        ". Revisa el PDF exportado."
+      )
+    )
+  }
+  
+  invisible(ruta_pdf)
+}
+
+# 2. TABLAS Y ESTADÍSTICAS DESCRIPTIVAS ===================================
+
+# 2.1. Estadísticas descriptivas: variables explicativas y de contexto
 
 # 1. Variables seleccionadas
 variables_tesis <- c(
@@ -228,8 +379,6 @@ tabla_aer <- estadisticas %>%
 print(tabla_aer)
 
 # 5. Guardar en output/tables
-tables <- here::here("output", "tables")
-dir.create(tables, recursive = TRUE, showWarnings = FALSE)
 
 gt::gtsave(
   data = tabla_aer,
@@ -245,7 +394,7 @@ normalizePath(
   winslash = "/"
 )
 
-################ ESTADÍSTICAS DESCRIPTIVAS: VARIABLES DEPENDIENTES
+# 2.2. Estadísticas descriptivas: variables dependientes
 
 # 1. Variables seleccionadas
 variables_dependientes <- c(
@@ -407,8 +556,6 @@ tabla_dependientes <- estadisticas_dependientes %>%
 print(tabla_dependientes)
 
 # 5. Guardar en output/tables
-tables <- here::here("output", "tables")
-dir.create(tables, recursive = TRUE, showWarnings = FALSE)
 
 gt::gtsave(
   data = tabla_dependientes,
@@ -424,77 +571,7 @@ normalizePath(
   winslash = "/"
 )
 
-
-############## PARTE 2. Figura 1. Desembolsos de crédito municipal
-
-panel_desembolsos <- base %>%
-  filter(between(ano, 2000, 2023), !is.na(codmpio),
-         is.finite(finan_credito_desemb_real2023))
-
-top10_desembolsos <- panel_desembolsos %>%
-  group_by(codmpio) %>%
-  summarise(
-    municipio = last(municipio, order_by = ano),
-    depto = last(depto, order_by = ano, na_rm = TRUE),
-    desembolsos_billones = sum(finan_credito_desemb_real2023) / 1e6,
-    .groups = "drop"
-  ) %>%
-  arrange(desc(desembolsos_billones), codmpio) %>%
-  slice_head(n = 10) %>%
-  mutate(
-    etiqueta = case_when(
-      codmpio == 11001 ~ "Bogotá D. C.",
-      codmpio == 5001  ~ "Medellín",
-      codmpio == 54001 ~ "Cúcuta",
-      grepl("^san vicente", municipio, ignore.case = TRUE) & !is.na(depto) ~
-        paste0(stringr::str_to_title(municipio, locale = "es"), " (",
-               stringr::str_to_title(depto, locale = "es"), ")"),
-      TRUE ~ stringr::str_to_title(municipio, locale = "es")
-    )
-  )
-
-montos <- rev(top10_desembolsos$desembolsos_billones)
-colores <- ifelse(rev(top10_desembolsos$codmpio) == 11001,
-                  "#193C8C", "#A3ABB5")
-periodo <- paste(range(panel_desembolsos$ano), collapse = "–")
-
-par(mar = c(5.5, 12, 4, 2), bg = "white")
-
-pos <- barplot(
-  montos,
-  names.arg = rev(top10_desembolsos$etiqueta),
-  horiz = TRUE, las = 1, cex.names = 0.85,
-  col = colores, border = NA,
-  xlim = c(0, max(montos) * 1.15),
-  xlab = "Billones de pesos constantes de 2023"
-)
-
-text(montos, pos,
-     labels = formatC(montos, format = "f", digits = 2, decimal.mark = ","),
-     pos = 4, offset = 0.35, cex = 0.8, col = "#25282D")
-
-mtext("Figura 1. Desembolsos de crédito municipal",
-      side = 3, line = 2.2, adj = 0, font = 2, cex = 1)
-mtext(paste0("Diez municipios con mayores desembolsos acumulados, ", periodo),
-      side = 3, line = 1, adj = 0, col = "#6B7280", cex = 0.8)
-mtext("Fuente: CEDE.",
-      side = 1, line = 4.3, adj = 0, col = "#6B7280", cex = 0.72)
-
-grafico <- recordPlot()
-
-withr::with_png(
-  file.path(figures, "figura_01_desembolsos_top10.png"),
-  replayPlot(grafico),
-  width = 10, height = 6, units = "in", res = 300
-)
-
-withr::with_pdf(
-  file.path(figures, "figura_01_desembolsos_top10.pdf"),
-  replayPlot(grafico),
-  width = 10, height = 6
-)
-
-############## PARTE 3. TABLA 2. Registro de desembolsos municipales, 2000–2023
+# 2.3. Registro de desembolsos municipales, 2000–2023
 
 grupos <- c(
   "Con algún desembolso positivo",
@@ -597,7 +674,7 @@ gt::gtsave(
 
 tabla_2_gt
 
-############## PARTE 4. TABLA 3: MAYORES RECEPTORES DEL SGP POR CATEGORÍA
+# 2.4. Mayores receptores del SGP por categoría
 
 # Categoría de la Ley 617 registrada en 2023
 categorias_2023 <- base %>%
@@ -747,7 +824,6 @@ tabla_sgp_aer <- sgp_slide %>%
   )
 
 # Exportar PNG
-tables <- here::here("output", "tables")
 
 gt::gtsave(
   data = tabla_sgp_aer,
@@ -758,8 +834,748 @@ gt::gtsave(
   expand = 12
 )
 
+# 2.5. Anexo: disponibilidad temporal de todas las variables
 
-############## PARTE 5. MAPA Y DISTRIBUCIÓN DE LOS RANGOS DEL IDF
+# 1. Identificar todos los años presentes en base
+anios_base <- sort(unique(base$ano[!is.na(base$ano)]))
+
+if (length(anios_base) == 0) {
+  stop("La variable ano no contiene años disponibles.")
+}
+
+# Incluir años intermedios para identificar posibles vacíos
+anios_revision <- seq(min(anios_base), max(anios_base))
+
+cat(
+  "Período presente en base:",
+  min(anios_base), "a", max(anios_base), "\n"
+)
+
+cat(
+  "Años presentes:",
+  paste(anios_base, collapse = ", "), "\n"
+)
+
+# 2. Funciones de apoyo
+# Los ceros cuentan como información válida
+dato_valido <- function(x) {
+  if (is.numeric(x)) {
+    is.finite(x)
+  } else {
+    !is.na(x) & nzchar(trimws(as.character(x)))
+  }
+}
+
+# Resumir años consecutivos: 2002–2010, 2013–2023
+resumir_anios <- function(x) {
+  x <- sort(unique(x))
+  
+  if (length(x) == 0) {
+    return("Ninguno")
+  }
+  
+  grupos <- cumsum(c(TRUE, diff(x) != 1))
+  
+  paste(
+    vapply(
+      split(x, grupos),
+      function(z) {
+        if (length(z) == 1) {
+          as.character(z)
+        } else {
+          paste0(min(z), "–", max(z))
+        }
+      },
+      character(1)
+    ),
+    collapse = ", "
+  )
+}
+
+# 3. Revisar disponibilidad sin filtrar por período
+# Se excluyen únicamente registros sin año o código municipal válido
+base_revision <- base %>%
+  filter(
+    !is.na(ano),
+    dato_valido(codmpio)
+  )
+
+variables_revision <- names(base)
+
+# Convertir a indicadores de disponibilidad antes de pasar a formato largo
+disponibilidad_larga <- base_revision %>%
+  transmute(
+    .anio_revision = ano,
+    .municipio_revision = codmpio,
+    across(
+      all_of(variables_revision),
+      dato_valido
+    )
+  ) %>%
+  pivot_longer(
+    cols = all_of(variables_revision),
+    names_to = "variable",
+    values_to = "disponible"
+  )
+
+# Contar municipios distintos, no filas
+conteo_anual <- disponibilidad_larga %>%
+  group_by(variable, ano = .anio_revision) %>%
+  summarise(
+    municipios_con_datos = n_distinct(
+      .municipio_revision[disponible]
+    ),
+    .groups = "drop"
+  )
+
+cobertura_anual <- expand_grid(
+  variable = variables_revision,
+  ano = anios_revision
+) %>%
+  left_join(
+    conteo_anual,
+    by = c("variable", "ano")
+  ) %>%
+  mutate(
+    municipios_con_datos = coalesce(
+      municipios_con_datos, 0L
+    )
+  )
+
+# 4. Resumen del período disponible por variable
+resumen_disponibilidad <- cobertura_anual %>%
+  group_by(variable) %>%
+  summarise(
+    primer_anio = if (any(municipios_con_datos > 0)) {
+      min(ano[municipios_con_datos > 0])
+    } else {
+      NA_integer_
+    },
+    
+    ultimo_anio = if (any(municipios_con_datos > 0)) {
+      max(ano[municipios_con_datos > 0])
+    } else {
+      NA_integer_
+    },
+    
+    numero_anios_con_datos = sum(
+      municipios_con_datos > 0
+    ),
+    
+    periodos_con_datos = resumir_anios(
+      ano[municipios_con_datos > 0]
+    ),
+    
+    # Vacíos únicamente entre el primer y último año con datos
+    vacios_internos = if (any(municipios_con_datos > 0)) {
+      resumir_anios(
+        ano[
+          municipios_con_datos == 0 &
+            ano >= min(ano[municipios_con_datos > 0]) &
+            ano <= max(ano[municipios_con_datos > 0])
+        ]
+      )
+    } else {
+      "Sin información"
+    },
+    
+    .groups = "drop"
+  ) %>%
+  arrange(match(variable, variables_revision))
+
+if (interactive()) View(resumen_disponibilidad)
+
+print(
+  resumen_disponibilidad,
+  n = Inf,
+  width = Inf
+)
+
+# 5. Detalle: municipios con datos por variable y año
+tabla_municipios_por_anio <- cobertura_anual %>%
+  pivot_wider(
+    names_from = ano,
+    values_from = municipios_con_datos,
+    names_prefix = "anio_"
+  ) %>%
+  arrange(match(variable, variables_revision))
+
+if (interactive()) View(tabla_municipios_por_anio)
+
+# 3. GRÁFICOS Y MAPAS =====================================================
+
+# Los cálculos y las comprobaciones de cobertura de cada figura se mantienen
+# junto a su gráfico para que cada bloque pueda ejecutarse y revisarse.
+# Los títulos de estas 13 figuras se incorporan directamente en Overleaf.
+
+# 3.1. Evolución de los desembolsos de crédito municipal, 2002–2023
+
+anios_credito <- 2002:2023
+
+# 1. Seleccionar los desembolsos brutos a precios constantes
+
+base_desembolsos <- base %>%
+  filter(
+    ano %in% anios_credito,
+    !is.na(codmpio),
+    is.finite(finan_credito_desemb_real2023)
+  ) %>%
+  distinct(
+    codmpio,
+    ano,
+    finan_credito_desemb_real2023
+  )
+
+# Verificar duplicados municipio-año
+
+if (anyDuplicated(base_desembolsos[c("codmpio", "ano")]) > 0) {
+  stop("Hay desembolsos distintos para un mismo municipio y año.")
+}
+
+# 2. Sumar los desembolsos anuales y convertir de millones a billones
+
+desembolsos_anuales <- base_desembolsos %>%
+  group_by(ano) %>%
+  summarise(
+    municipios = n(),
+    desembolsos_billones = sum(finan_credito_desemb_real2023) / 1e6,
+    .groups = "drop"
+  ) %>%
+  complete(
+    ano = anios_credito,
+    fill = list(municipios = 0L)
+  ) %>%
+  arrange(ano)
+
+print(desembolsos_anuales, n = Inf)
+
+# 3. Seleccionar los años relevantes para el análisis
+# Inicio de gobiernos municipales, máximo histórico
+# y extremos del periodo de estudio
+
+anios_destacados <- c(
+  2002, 2004, 2008, 2012,
+  2016, 2020, 2021, 2023
+)
+
+etiquetas_desembolsos <- desembolsos_anuales %>%
+  filter(
+    is.finite(desembolsos_billones),
+    ano %in% anios_destacados
+  ) %>%
+  mutate(
+    etiqueta = scales::label_number(
+      accuracy = 0.01,
+      decimal.mark = ",",
+      big.mark = "."
+    )(desembolsos_billones)
+  )
+
+# 4. Construir el gráfico con formato académico
+
+grafico_desembolsos <- ggplot(
+  desembolsos_anuales,
+  aes(x = ano, y = desembolsos_billones)
+) +
+  
+  # Serie de desembolsos
+  geom_line(
+    colour = paleta_tesis[["azul"]],
+    linewidth = 0.85,
+    na.rm = TRUE
+  ) +
+  
+  # Puntos de la serie
+  geom_point(
+    colour = paleta_tesis[["azul"]],
+    shape = 16,
+    size = 2.1,
+    na.rm = TRUE
+  ) +
+  
+  # Etiquetas numéricas sin recuadros
+  ggrepel::geom_text_repel(
+    data = etiquetas_desembolsos,
+    aes(label = etiqueta),
+    direction = "y",
+    nudge_y = 0.25,
+    seed = 617,
+    max.overlaps = Inf,
+    box.padding = 0.25,
+    point.padding = 0.20,
+    segment.colour = NA,
+    colour = paleta_tesis[["azul"]],
+    family = "sans",
+    size = 3.5
+  ) +
+  
+  # Eje horizontal
+  scale_x_continuous(
+    breaks = seq(2002, 2023, by = 3),
+    minor_breaks = NULL,
+    expand = expansion(add = c(0.6, 0.6))
+  ) +
+  
+  # Eje vertical
+  scale_y_continuous(
+    breaks = seq(0, 6, by = 2),
+    minor_breaks = NULL,
+    labels = scales::label_number(
+      decimal.mark = ",",
+      big.mark = "."
+    ),
+    expand = expansion(mult = c(0, 0.12))
+  ) +
+  
+  expand_limits(y = 0) +
+  
+  # Unidades, fuente y nota
+  # El título se incorpora directamente en Overleaf
+  
+  labs(
+    x = NULL,
+    y = "Billones de pesos constantes de 2023",
+    caption = paste(
+      "Fuente: Panel Buen Gobierno del CEDE. Cálculos propios.",
+      "Nota: Suma anual de los desembolsos de crédito de los municipios colombianos.",
+      sep = "\n"
+    )
+  ) +
+  
+  # Formato académico
+  tema_tesis
+
+# Exportar y previsualizar
+guardar_figura(
+  filename = file.path(
+    figures,
+    "desembolsos_credito_municipal_real_2002_2023.pdf"
+  ),
+  plot = grafico_desembolsos,
+  width = 9,
+  height = 4.5
+)
+
+# 3.2. Diez municipios con mayores desembolsos acumulados, 2002–2023
+
+# 1. Seleccionar los desembolsos municipales
+
+panel_desembolsos <- base %>%
+  filter(
+    between(ano, 2002, 2023),
+    !is.na(codmpio),
+    is.finite(finan_credito_desemb_real2023)
+  ) %>%
+  distinct(
+    codmpio,
+    ano,
+    municipio,
+    depto,
+    finan_credito_desemb_real2023
+  )
+
+# Verificar duplicados municipio-año
+
+if (anyDuplicated(panel_desembolsos[c("codmpio", "ano")]) > 0) {
+  stop("Hay registros distintos para un mismo municipio y año.")
+}
+
+# 2. Identificar los diez municipios con mayores desembolsos
+
+top10_desembolsos <- panel_desembolsos %>%
+  group_by(codmpio) %>%
+  summarise(
+    municipio = last(municipio, order_by = ano),
+    depto = last(depto, order_by = ano, na_rm = TRUE),
+    desembolsos_billones = sum(finan_credito_desemb_real2023) / 1e6,
+    .groups = "drop"
+  ) %>%
+  arrange(desc(desembolsos_billones), codmpio) %>%
+  slice_head(n = 10) %>%
+  mutate(
+    etiqueta = case_when(
+      codmpio == 11001 ~ "Bogotá D. C.",
+      codmpio == 5001  ~ "Medellín",
+      codmpio == 54001 ~ "Cúcuta",
+      
+      grepl("^san vicente", municipio, ignore.case = TRUE) &
+        !is.na(depto) ~
+        paste0(
+          stringr::str_to_title(municipio, locale = "es"),
+          " (",
+          stringr::str_to_title(depto, locale = "es"),
+          ")"
+        ),
+      
+      TRUE ~ stringr::str_to_title(municipio, locale = "es")
+    ),
+    
+    # Ordenar los municipios de mayor a menor
+    etiqueta = factor(
+      etiqueta,
+      levels = rev(etiqueta)
+    ),
+    
+    # Diferenciar Bogotá del resto de municipios
+    grupo = if_else(
+      codmpio == 11001,
+      "Bogotá",
+      "Otros municipios"
+    ),
+    
+    # Formato de las etiquetas numéricas
+    monto_etiqueta = scales::label_number(
+      accuracy = 0.01,
+      decimal.mark = ",",
+      big.mark = "."
+    )(desembolsos_billones)
+  )
+
+print(top10_desembolsos, n = Inf)
+
+# 3. Identificar el periodo de análisis
+
+periodo <- paste(
+  range(panel_desembolsos$ano),
+  collapse = "–"
+)
+
+# 4. Construir el gráfico con formato académico
+
+grafico_top10_desembolsos <- ggplot(
+  top10_desembolsos,
+  aes(
+    x = desembolsos_billones,
+    y = etiqueta,
+    fill = grupo
+  )
+) +
+  
+  # Barras horizontales
+  geom_col(
+    width = 0.65,
+    colour = NA
+  ) +
+  
+  # Etiquetas numéricas sin recuadros
+  geom_text(
+    aes(label = monto_etiqueta),
+    hjust = -0.20,
+    size = 3.8,
+    family = "sans",
+    colour = "#25282D"
+  ) +
+  
+  # Colores consistentes con la tesis
+  scale_fill_manual(
+    values = c(
+      "Bogotá" = paleta_tesis[["azul"]],
+      "Otros municipios" = paleta_tesis[["gris_claro"]]
+    ),
+    guide = "none"
+  ) +
+  
+  # Escala del eje horizontal
+  scale_x_continuous(
+    breaks = scales::breaks_pretty(n = 5),
+    minor_breaks = NULL,
+    labels = scales::label_number(
+      decimal.mark = ",",
+      big.mark = "."
+    ),
+    expand = expansion(mult = c(0, 0.18))
+  ) +
+  
+  # Unidades, fuente y nota
+  # El título se incorpora directamente en Overleaf
+  labs(
+    x = "Billones de pesos constantes de 2023",
+    y = NULL,
+    caption = paste(
+      "Fuente: Panel Buen Gobierno del CEDE. Cálculos propios.",
+      paste0(
+        "Nota: Desembolsos de crédito acumulados durante el periodo ",
+        periodo, "."
+      ),
+      sep = "\n"
+    )
+  ) +
+  
+  # Formato académico
+  tema_tesis +
+  theme(legend.position = "none")
+
+# Exportar y previsualizar
+guardar_figura(
+  filename = file.path(
+    figures,
+    "figura_01_desembolsos_top10.pdf"
+  ),
+  plot = grafico_top10_desembolsos,
+  width = 9,
+  height = 5.5
+)
+
+# 3.3. Participación de los rubros en los ingresos municipales, 2002–2023
+
+anios_ingresos <- 2002:2023
+
+rubros_ingresos <- c(
+  y_corr = "Ingresos corrientes",
+  y_cap_transf = "Transferencias",
+  y_cap_cofinan = "Cofinanciación",
+  finan_credito_desemb = "Desembolsos de crédito"
+)
+
+variables_ingresos <- c("y_total", names(rubros_ingresos))
+
+faltantes <- setdiff(
+  c("codmpio", "ano", variables_ingresos),
+  names(base)
+)
+
+if (length(faltantes) > 0) {
+  stop(
+    "Faltan columnas en base: ",
+    paste(faltantes, collapse = ", ")
+  )
+}
+
+# 1. Seleccionar municipios con datos para las cuatro series
+
+base_ingresos_credito <- base %>%
+  select(
+    codmpio,
+    ano,
+    all_of(variables_ingresos)
+  ) %>%
+  filter(
+    ano %in% anios_ingresos,
+    !is.na(codmpio),
+    y_total > 0,
+    if_all(all_of(variables_ingresos), is.finite)
+  ) %>%
+  distinct()
+
+if (anyDuplicated(base_ingresos_credito[c("codmpio", "ano")]) > 0) {
+  stop("Hay registros distintos para un mismo municipio y año.")
+}
+
+# 2. Calcular los agregados anuales y revisar la cobertura
+
+ingresos_credito_anual <- base_ingresos_credito %>%
+  group_by(ano) %>%
+  summarise(
+    municipios = n(),
+    across(all_of(variables_ingresos), sum),
+    .groups = "drop"
+  ) %>%
+  complete(
+    ano = anios_ingresos,
+    fill = list(municipios = 0L)
+  ) %>%
+  arrange(ano)
+
+print(
+  select(ingresos_credito_anual, ano, municipios),
+  n = Inf
+)
+
+# 3. Calcular la participación en los ingresos totales
+
+series_ingresos <- ingresos_credito_anual %>%
+  pivot_longer(
+    cols = all_of(names(rubros_ingresos)),
+    names_to = "rubro",
+    values_to = "monto"
+  ) %>%
+  mutate(
+    participacion = 100 * monto / y_total,
+    
+    serie = factor(
+      rubro,
+      levels = names(rubros_ingresos),
+      labels = unname(rubros_ingresos)
+    )
+  )
+
+# 4. Preparar las etiquetas directas de 2023
+
+etiquetas_ingresos <- series_ingresos %>%
+  filter(
+    ano == 2023,
+    is.finite(participacion)
+  ) %>%
+  mutate(
+    
+    porcentaje = scales::label_number(
+      accuracy = 0.1,
+      decimal.mark = ",",
+      suffix = " %"
+    )(participacion),
+    
+    nombre_corto = case_when(
+      rubro == "y_corr" ~ "Ingresos corrientes",
+      rubro == "y_cap_transf" ~ "Transferencias",
+      rubro == "y_cap_cofinan" ~ "Cofinanciación",
+      rubro == "finan_credito_desemb" ~ "Crédito"
+    ),
+    
+    etiqueta = paste(
+      nombre_corto,
+      porcentaje,
+      sep = "\n"
+    ),
+    
+    # Separar las etiquetas de las series inferiores
+    posicion_y = case_when(
+      rubro == "finan_credito_desemb" ~ participacion + 1.5,
+      rubro == "y_cap_cofinan" ~ participacion - 0.5,
+      TRUE ~ participacion
+    )
+  )
+
+# 5. Definir la jerarquía visual de las series
+
+# Paleta de colores
+colores_ingresos <- c(
+  "Ingresos corrientes" = paleta_tesis[["gris"]],
+  "Transferencias" = paleta_tesis[["azul"]],
+  "Cofinanciación" = paleta_tesis[["gris_claro"]],
+  "Desembolsos de crédito" = paleta_tesis[["dorado"]]
+)
+
+# Grosor de las líneas
+grosores_ingresos <- c(
+  "Ingresos corrientes" = 0.65,
+  "Transferencias" = 1.05,
+  "Cofinanciación" = 0.65,
+  "Desembolsos de crédito" = 1.05
+)
+
+# Tipos de línea
+tipos_linea <- c(
+  "Ingresos corrientes" = "solid",
+  "Transferencias" = "solid",
+  "Cofinanciación" = "dashed",
+  "Desembolsos de crédito" = "solid"
+)
+
+# 6. Construir el gráfico con formato académico
+
+grafico_ingresos_credito <- ggplot(
+  series_ingresos,
+  aes(
+    x = ano,
+    y = participacion,
+    colour = serie
+  )
+) +
+  
+  # Líneas de las cuatro series
+  geom_line(
+    aes(
+      linewidth = serie,
+      linetype = serie
+    ),
+    lineend = "round",
+    linejoin = "round",
+    na.rm = TRUE
+  ) +
+  
+  # Puntos correspondientes a 2023
+  geom_point(
+    data = etiquetas_ingresos,
+    size = 2,
+    shape = 16,
+    show.legend = FALSE
+  ) +
+  
+  # Etiquetas directas al final de cada serie
+  geom_text(
+    data = etiquetas_ingresos,
+    aes(
+      y = posicion_y,
+      label = etiqueta
+    ),
+    nudge_x = 0.45,
+    hjust = 0,
+    vjust = 0.5,
+    family = "sans",
+    size = 3.3,
+    lineheight = 1.05,
+    show.legend = FALSE
+  ) +
+  
+  # Colores
+  scale_colour_manual(
+    values = colores_ingresos,
+    guide = "none"
+  ) +
+  
+  # Grosor de las líneas
+  scale_linewidth_manual(
+    values = grosores_ingresos,
+    guide = "none"
+  ) +
+  
+  # Tipos de línea
+  scale_linetype_manual(
+    values = tipos_linea,
+    guide = "none"
+  ) +
+  
+  # Eje horizontal: años cada tres años
+  scale_x_continuous(
+    breaks = seq(2002, 2023, by = 3),
+    minor_breaks = NULL,
+    expand = expansion(add = c(0.4, 4.8))
+  ) +
+  
+  # Eje vertical: referencias cada 20 puntos porcentuales
+  scale_y_continuous(
+    breaks = scales::breaks_width(20),
+    minor_breaks = NULL,
+    labels = scales::label_number(
+      decimal.mark = ",",
+      suffix = " %"
+    ),
+    expand = expansion(mult = c(0.025, 0.08))
+  ) +
+  
+  expand_limits(y = 0) +
+  
+  # Unidades, fuente y nota
+  # El título y la numeración se incorporan en Overleaf
+  
+  labs(
+    x = NULL,
+    y = "Participación en los ingresos totales",
+    
+    caption = paste(
+      "Fuente: Panel Buen Gobierno del CEDE. Cálculos propios.",
+      "Nota: Participación de cada rubro en los ingresos totales agregados de los municipios.",
+      "Los desembolsos corresponden a flujos brutos de crédito interno y externo.",
+      sep = "\n"
+    )
+  ) +
+  
+  # Tema académico minimalista
+  tema_tesis +
+  theme(legend.position = "none")
+
+# Exportar y previsualizar
+guardar_figura(
+  filename = file.path(
+    figures,
+    "ingresos_municipales_y_credito_2002_2023.pdf"
+  ),
+  plot = grafico_ingresos_credito,
+  width = 9,
+  height = 4.5
+)
+
+# 3.4. Mapa y distribución de los rangos del IDF, 2023
 
 # 1. Seleccionar el año y clasificar el IDF
 anio_idf <- 2023
@@ -773,7 +1589,7 @@ rangos_idf <- c(
 )
 
 colores_idf <- setNames(
-  c("#F44343", "#F59D32", "#C060AE", "#45C474", "#008B40"),
+  c("#B65B5B", "#CB914D", "#9977A5", "#78AD96", "#34765E"),
   rangos_idf
 )
 
@@ -849,24 +1665,14 @@ mapa_idf <- ggplot(municipios_idf) +
     na.value = "#E5E5E5"
   ) +
   labs(
-    title = paste0("Rangos del IDF municipal, ", anio_idf),
-    fill = "Mapa 1. Rango del IDF",
+    fill = "Rango del IDF",
     caption = paste(
       "Fuente: CEDE (IDF) y DANE (cartografía municipal). Cálculos propios.",
       "Nota: El gris indica polígonos sin puntaje asociado.",
       sep = "\n"
     )
   ) +
-  theme_void(base_size = 12) +
-  theme(
-    plot.title = element_text(face = "bold", margin = margin(b = 10)),
-    legend.position = "right",
-    legend.key.size = grid::unit(4, "mm"),
-    plot.caption = element_text(
-      colour = "grey35", hjust = 0, margin = margin(t = 8)
-    ),
-    plot.margin = margin(12, 12, 12, 12)
-  )
+  tema_mapa_tesis
 
 # 4. Graficar la distribución de municipios por rango
 formato_pct <- scales::label_percent(accuracy = 0.1, decimal.mark = ",")
@@ -885,44 +1691,34 @@ grafico_idf <- ggplot(
   aes(x = porcentaje, y = rango_grafico, fill = rango_idf)
 ) +
   geom_col(width = 0.7, show.legend = FALSE) +
-  geom_text(aes(label = etiqueta), hjust = -0.15, size = 3.5) +
+  geom_text(aes(label = etiqueta), hjust = -0.15, size = 3.5, family = "sans") +
   scale_fill_manual(values = colores_idf) +
   scale_x_continuous(
     labels = scales::label_percent(accuracy = 1),
     expand = expansion(mult = c(0, 0.16))
   ) +
   labs(
-    title = paste0(
-      "Figura 2. Distribución de municipios por rango del IDF, ", anio_idf
-    ),
     x = "Porcentaje de municipios con IDF",
     y = NULL,
     caption = "Fuente: CEDE. Cálculos propios."
   ) +
-  theme_minimal(base_size = 12) +
-  theme(
-    plot.title = element_text(face = "bold"),
-    panel.grid = element_blank(),
-    plot.caption = element_text(colour = "grey35", hjust = 0)
-  )
+  tema_tesis
 
-# 5. Mostrar y guardar las dos figuras
-print(mapa_idf)
-print(grafico_idf)
-
-ggsave(
+# Exportar y previsualizar
+guardar_figura(
   filename = file.path(figures, paste0("mapa_rangos_idf_", anio_idf, ".png")),
   plot = mapa_idf,
-  width = 8, height = 7, dpi = 300, bg = "white"
+  width = 8, height = 7, dpi = 300
 )
 
-ggsave(
+guardar_figura(
   filename = file.path(figures, paste0("distribucion_rangos_idf_", anio_idf, ".png")),
   plot = grafico_idf,
-  width = 9, height = 4.6, dpi = 300, bg = "white"
+  width = 9, height = 4.6, dpi = 300
 )
 
-############## PARTE 6.IDF MUNICIPAL PROMEDIO POR REGIÓN, 2021–2023
+# 3.5. IDF municipal promedio por región, 2021–2023
+
 anios_idf <- 2021:2023
 
 regiones_idf <- c(
@@ -934,9 +1730,6 @@ regiones_idf <- c(
 )
 
 orden_regiones <- c("Nacional", unname(regiones_idf))
-
-figures <- here::here("output", "figures")
-dir.create(figures, recursive = TRUE, showWarnings = FALSE)
 
 # 1. Preparar un puntaje de IDF por municipio y año
 idf_panel_regional <- base %>%
@@ -1000,7 +1793,8 @@ grafico_idf_regional <- ggplot(
     aes(label = etiqueta),
     vjust = -0.4,
     size = 3.2,
-    colour = "grey20"
+    colour = "grey20",
+    family = "sans"
   ) +
   facet_wrap(
     vars(region),
@@ -1014,14 +1808,9 @@ grafico_idf_regional <- ggplot(
     expand = expansion(mult = c(0, 0.12))
   ) +
   scale_fill_manual(
-    values = c(
-      "2021" = "#B9BEC6",
-      "2022" = "#7185A2",
-      "2023" = "#193C8C"
-    )
+    values = paleta_anios_idf
   ) +
   labs(
-    title = "Figura 3. IDF municipal promedio por región, 2021–2023",
     x = NULL,
     y = "Puntaje promedio del IDF",
     caption = paste(
@@ -1030,36 +1819,18 @@ grafico_idf_regional <- ggplot(
       sep = "\n"
     )
   ) +
-  theme_minimal(base_size = 12) +
-  theme(
-    plot.title = element_text(
-      face = "bold", hjust = 0.5, margin = margin(b = 12)
-    ),
-    panel.grid = element_blank(),
-    panel.spacing.x = grid::unit(0.8, "lines"),
-    axis.text.x = element_text(size = 8, colour = "grey30"),
-    strip.placement = "outside",
-    strip.background = element_blank(),
-    strip.text.x = element_text(
-      size = 9, face = "bold", margin = margin(t = 7, b = 4)
-    ),
-    legend.position = "none",
-    plot.caption = element_text(hjust = 0, colour = "grey35", size = 9)
-  )
+  tema_paneles_tesis
 
-print(grafico_idf_regional)
-
-# 5. Guardar la figura
-ggsave(
+# Exportar y previsualizar
+guardar_figura(
   filename = file.path(figures, "idf_promedio_por_region_2021_2023.png"),
   plot = grafico_idf_regional,
   width = 12,
   height = 5,
-  dpi = 300,
-  bg = "white"
+  dpi = 300
 )
 
-############ PARTE 7. IDF POR CATEGORIA LEY 617 DE 2000
+# 3.6. IDF municipal promedio por categoría de la Ley 617, 2021–2023
 
 # 1. Preparar un puntaje y una categoría por municipio y año
 idf_panel_categoria <- base %>%
@@ -1120,7 +1891,8 @@ grafico_idf_categoria <- ggplot(
     vjust = -0.5,
     size = 3.2,
     colour = "grey20",
-    na.rm = TRUE
+    na.rm = TRUE,
+    family = "sans"
   ) +
   facet_wrap(vars(categoria), nrow = 1, strip.position = "bottom") +
   scale_x_discrete(drop = FALSE) +
@@ -1130,10 +1902,9 @@ grafico_idf_categoria <- ggplot(
   ) +
   expand_limits(y = 0) +
   scale_fill_manual(
-    values = c("2021" = "#B9BEC6", "2022" = "#7185A2", "2023" = "#193C8C")
+    values = paleta_anios_idf
   ) +
   labs(
-    title = "Figura 4. IDF municipal promedio por categoría de la Ley 617, 2021–2023",
     x = NULL,
     y = "Puntaje promedio del IDF",
     caption = paste(
@@ -1142,292 +1913,18 @@ grafico_idf_categoria <- ggplot(
       sep = "\n"
     )
   ) +
-  theme_minimal(base_size = 12) +
-  theme(
-    plot.title = element_text(face = "bold", hjust = 0.5),
-    panel.grid = element_blank(),
-    panel.spacing.x = grid::unit(0.8, "lines"),
-    axis.text.x = element_text(size = 8, colour = "grey30"),
-    strip.placement = "outside",
-    strip.background = element_blank(),
-    strip.text.x = element_text(
-      size = 10, face = "bold", margin = margin(t = 7, b = 4)
-    ),
-    legend.position = "none",
-    plot.caption = element_text(colour = "grey35", hjust = 0)
-  )
+  tema_paneles_tesis
 
-print(grafico_idf_categoria)
-
-# 5. Guardar el gráfico
-ggsave(
+# Exportar y previsualizar
+guardar_figura(
   filename = file.path(figures, "idf_promedio_por_categoria_617_2021_2023.png"),
   plot = grafico_idf_categoria,
   width = 12,
   height = 4.8,
-  dpi = 300,
-  bg = "white"
+  dpi = 300
 )
 
-################ PARTE 8. Ingresos propios, transferencias y desembolsos de crédito, 2002–2023
-
-anios_ingresos <- 2002:2023
-
-rubros_ingresos <- c(
-  y_corr = "Ingresos corrientes",
-  y_cap_transf = "Transferencias",
-  y_cap_cofinan = "Cofinanciación",
-  finan_credito_desemb = "Desembolsos de crédito"
-)
-
-variables_ingresos <- c("y_total", names(rubros_ingresos))
-faltantes <- setdiff(c("codmpio", "ano", variables_ingresos), names(base))
-
-if (length(faltantes) > 0) {
-  stop("Faltan columnas en base: ", paste(faltantes, collapse = ", "))
-}
-
-figures <- here::here("output", "figures")
-dir.create(figures, recursive = TRUE, showWarnings = FALSE)
-
-# 1. Seleccionar municipios con datos para las cuatro series
-base_ingresos_credito <- base %>%
-  select(codmpio, ano, all_of(variables_ingresos)) %>%
-  filter(
-    ano %in% anios_ingresos,
-    !is.na(codmpio),
-    y_total > 0,
-    if_all(all_of(variables_ingresos), is.finite)
-  ) %>%
-  distinct()
-
-if (anyDuplicated(base_ingresos_credito[c("codmpio", "ano")]) > 0) {
-  stop("Hay registros distintos para un mismo municipio y año.")
-}
-
-# 2. Calcular los agregados anuales y revisar la cobertura
-ingresos_credito_anual <- base_ingresos_credito %>%
-  group_by(ano) %>%
-  summarise(
-    municipios = n(),
-    across(all_of(variables_ingresos), sum),
-    .groups = "drop"
-  ) %>%
-  complete(ano = anios_ingresos, fill = list(municipios = 0L)) %>%
-  arrange(ano)
-
-print(select(ingresos_credito_anual, ano, municipios), n = Inf)
-
-# 3. Calcular los porcentajes y preparar las etiquetas
-series_ingresos <- ingresos_credito_anual %>%
-  pivot_longer(
-    cols = all_of(names(rubros_ingresos)),
-    names_to = "rubro",
-    values_to = "monto"
-  ) %>%
-  mutate(
-    participacion = 100 * monto / y_total,
-    serie = factor(
-      rubro,
-      levels = names(rubros_ingresos),
-      labels = unname(rubros_ingresos)
-    )
-  )
-
-etiquetas_ingresos <- series_ingresos %>%
-  filter(ano %in% c(2022, 2023), is.finite(participacion)) %>%
-  mutate(
-    etiqueta = scales::label_number(
-      accuracy = 0.1, decimal.mark = ",", suffix = " %"
-    )(participacion),
-    vjust_etiqueta = if_else(rubro == "y_cap_cofinan", 1.5, -0.8)
-  )
-
-# 4. Graficar las cuatro líneas en un solo panel
-grafico_ingresos_credito <- ggplot(
-  series_ingresos,
-  aes(x = ano, y = participacion, colour = serie)
-) +
-  geom_line(linewidth = 1.1, na.rm = TRUE) +
-  geom_point(data = etiquetas_ingresos, size = 2, show.legend = FALSE) +
-  geom_text(
-    data = etiquetas_ingresos,
-    aes(label = etiqueta, vjust = vjust_etiqueta),
-    size = 3.2,
-    show.legend = FALSE
-  ) +
-  scale_colour_manual(
-    values = c(
-      "Ingresos corrientes" = "#666666",
-      "Transferencias" = "#193C8C",
-      "Cofinanciación" = "#32745E",
-      "Desembolsos de crédito" = "#E5AD00"
-    )
-  ) +
-  scale_x_continuous(
-    breaks = c(seq(2002, 2020, by = 3), 2022, 2023),
-    expand = expansion(add = c(0.5, 0.8))
-  ) +
-  scale_y_continuous(
-    labels = scales::label_number(decimal.mark = ",", suffix = " %"),
-    expand = expansion(mult = c(0.06, 0.12))
-  ) +
-  expand_limits(y = 0) +
-  labs(
-    title = "Figura 5. Composición de los ingresos municipales 2002–2023",
-    subtitle = "% de participación en los ingresos totales",
-    x = NULL,
-    y = NULL,
-    colour = NULL,
-    caption = paste(
-      "Fuente: Panel Buen Gobierno del CEDE. Cálculos propios.",
-      "Nota. Los ingresos corrientes incluyen tributarios, no tributarios y transferencias corrientes.",
-      "Las transferencias de capital incluyen SGP, SGR y otras. La cofinanciación proviene de la Nación o de entidades territoriales.",
-      "Los desembolsos son flujos brutos de crédito interno y externo",
-      sep = "\n"
-    )
-  ) +
-  theme_minimal(base_size = 12) +
-  theme(
-    plot.title = element_text(face = "bold"),
-    panel.grid.major.x = element_blank(),
-    panel.grid.minor = element_blank(),
-    legend.position = "bottom",
-    plot.caption = element_text(hjust = 0, colour = "grey35", size = 9)
-  )
-
-print(grafico_ingresos_credito)
-
-# 5. Guardar en output/figures
-ggsave(
-  filename = file.path(figures, "ingresos_municipales_y_credito_2002_2023.png"),
-  plot = grafico_ingresos_credito,
-  width = 11,
-  height = 6.2,
-  dpi = 300,
-  bg = "white"
-)
-
-################ PARTE 9. DESEMBOLSOS DE CRÉDITO MUNICIPAL, 2002–2023
-
-anios_credito <- 2002:2023
-figures <- here::here("output", "figures")
-dir.create(figures, recursive = TRUE, showWarnings = FALSE)
-
-# 1. Seleccionar los desembolsos brutos a precios constantes
-base_desembolsos <- base %>%
-  filter(
-    ano %in% anios_credito,
-    !is.na(codmpio),
-    is.finite(finan_credito_desemb_real2023)
-  ) %>%
-  distinct(codmpio, ano, finan_credito_desemb_real2023)
-
-if (anyDuplicated(base_desembolsos[c("codmpio", "ano")]) > 0) {
-  stop("Hay desembolsos distintos para un mismo municipio y año.")
-}
-
-# 2. Sumar los desembolsos anuales y convertir de millones a billones
-desembolsos_anuales <- base_desembolsos %>%
-  group_by(ano) %>%
-  summarise(
-    municipios = n(),
-    desembolsos_billones = sum(finan_credito_desemb_real2023) / 1e6,
-    .groups = "drop"
-  ) %>%
-  complete(ano = anios_credito, fill = list(municipios = 0L)) %>%
-  arrange(ano)
-
-print(desembolsos_anuales, n = Inf)
-
-etiquetas_desembolsos <- desembolsos_anuales %>%
-  filter(is.finite(desembolsos_billones)) %>%
-  mutate(
-    etiqueta = scales::label_number(
-      accuracy = 0.01,
-      decimal.mark = ",",
-      big.mark = "."
-    )(desembolsos_billones)
-  )
-
-# 3. Graficar la serie y separar las etiquetas de los puntos
-grafico_desembolsos <- ggplot(
-  desembolsos_anuales,
-  aes(x = ano, y = desembolsos_billones)
-) +
-  geom_line(colour = "#193C8C", linewidth = 1.1, na.rm = TRUE) +
-  geom_point(
-    shape = 21,
-    fill = "white",
-    colour = "#193C8C",
-    size = 2.6,
-    stroke = 0.9,
-    na.rm = TRUE
-  ) +
-  ggrepel::geom_label_repel(
-    data = etiquetas_desembolsos,
-    aes(label = etiqueta),
-    direction = "y",
-    nudge_y = 0.22,
-    seed = 617,
-    max.overlaps = Inf,
-    box.padding = 0.25,
-    point.padding = 0.35,
-    label.padding = grid::unit(0.12, "lines"),
-    min.segment.length = 0,
-    segment.colour = "#AAB2BE",
-    colour = "#193C8C",
-    fill = "white",
-    size = 3
-  ) +
-  scale_x_continuous(
-    breaks = anios_credito,
-    expand = expansion(add = c(0.8, 0.8))
-  ) +
-  scale_y_continuous(
-    labels = scales::label_number(decimal.mark = ",", big.mark = "."),
-    expand = expansion(mult = c(0.08, 0.20))
-  ) +
-  expand_limits(y = 0) +
-  labs(
-    title = "Desembolsos de crédito municipal 2002–2023",
-    subtitle = "Billones de pesos constantes de 2023",
-    x = NULL,
-    y = NULL,
-    caption = paste(
-      "Fuente: Panel Buen Gobierno del CEDE. Cálculos propios.",
-      "Nota. Suma anual de los desembolsos de los municipios.",
-      sep = "\n"
-    )
-  ) +
-  theme_minimal(base_size = 12) +
-  theme(
-    plot.title = element_text(face = "bold", hjust = 0.5),
-    plot.subtitle = element_text(hjust = 0.5, colour = "grey35"),
-    axis.text.x = element_text(size = 8, colour = "grey35"),
-    panel.grid.major.y = element_line(colour = "#E2E5EA"),
-    panel.grid.major.x = element_blank(),
-    panel.grid.minor = element_blank(),
-    plot.caption = element_text(hjust = 0, colour = "grey35", size = 9),
-    plot.background = element_rect(fill = "white", colour = NA),
-    plot.margin = margin(12, 16, 12, 16)
-  )
-
-print(grafico_desembolsos)
-
-# 4. Guardar en output/figures
-ggsave(
-  filename = file.path(
-    figures, "desembolsos_credito_municipal_real_2002_2023.png"
-  ),
-  plot = grafico_desembolsos,
-  width = 13,
-  height = 5.8,
-  dpi = 300,
-  bg = "white"
-)
-
-################ PARTE 10. INTERESES DE LA DEUDA MUNICIPAL, 2002–2023
+# 3.7. Mapa de desembolsos de crédito municipal, 2023
 
 # 1. Clasificar los municipios según sus desembolsos de 2023
 desembolsos_municipales_2023 <- base %>%
@@ -1452,7 +1949,7 @@ if (anyDuplicated(desembolsos_municipales_2023$codigo_dane) > 0L) {
   stop("Hay municipios con más de un valor de desembolsos en 2023.")
 }
 
-# 2. Leer la misma cartografía municipal de la Parte 5
+# 2. Leer la misma cartografía municipal del apartado 3.4
 ruta_municipios <- here::here(
   "data", "raw", "MGN_ADM_MPIO_GRAFICO (Geopackage).gpkg"
 )
@@ -1490,45 +1987,31 @@ grafico_mapa_desembolsos_2023 <- ggplot(mapa_desembolsos_2023) +
     linewidth = 0.12
   ) +
   scale_fill_manual(
-    values = c("Sí" = "#193C8C", "No" = "#C9CED6"),
+    values = c("Sí" = paleta_tesis[["azul"]], "No" = "#C9CED6"),
     breaks = c("Sí", "No"),
     na.value = "transparent",
     na.translate = FALSE,
     drop = FALSE
   ) +
   labs(
-    title = "Figura 8. Desembolsos de crédito municipal, 2023",
     fill = "¿Recibió desembolsos?",
     caption = paste(
       "Fuente: CEDE y DANE (cartografía municipal). Cálculos propios.",
       sep = "\n"
     )
   ) +
-  theme_void(base_size = 12) +
-  theme(
-    plot.title = element_text(face = "bold", margin = margin(b = 10)),
-    legend.position = "right",
-    legend.key.size = grid::unit(4, "mm"),
-    plot.caption = element_text(
-      colour = "grey35", hjust = 0, margin = margin(t = 8)
-    ),
-    plot.margin = margin(12, 12, 12, 12)
-  )
+  tema_mapa_tesis
 
-print(grafico_mapa_desembolsos_2023)
-
-# 5. Guardar en la carpeta existente output/figures
-ggsave(
+# Exportar y previsualizar
+guardar_figura(
   filename = file.path(figures, "mapa_desembolsos_credito_municipal_2023.png"),
   plot = grafico_mapa_desembolsos_2023,
   width = 8,
   height = 7,
-  dpi = 300,
-  bg = "white"
+  dpi = 300
 )
 
-
-############## PARTE 11. AMORTIZACIONES COMO PORCENTAJE DEL PIB MUNICIPAL
+# 3.8. Amortizaciones como porcentaje del PIB municipal, 2000–2009
 
 amortizaciones_pct_pib <- base %>%
   filter(
@@ -1559,12 +2042,13 @@ figura_amortizaciones_pct_pib <- ggplot(
   amortizaciones_pct_pib,
   aes(x = factor(ano, levels = 2000:2009), y = pct_pib)
 ) +
-  geom_col(fill = "#193C8C", width = 0.65) +
+  geom_col(fill = paleta_tesis[["azul"]], width = 0.65) +
   geom_text(
     aes(label = formato_pct(pct_pib)),
     vjust = -0.5,
-    color = "#193C8C",
-    size = 3.5
+    color = paleta_tesis[["azul"]],
+    size = 3.5,
+    family = "sans"
   ) +
   scale_x_discrete(drop = FALSE) +
   scale_y_continuous(
@@ -1572,20 +2056,13 @@ figura_amortizaciones_pct_pib <- ggplot(
     expand = expansion(mult = c(0, 0.16))
   ) +
   labs(
-    title = "Figura X.Amortizaciones de crédito como % del PIB",
     x = NULL,
-    y = NULL,
+    y = "Amortizaciones / PIB (%)",
     caption = "Fuente: Panel Municipal del CEDE. Cálculos propios."
   ) +
-  theme_classic(base_size = 12) +
-  theme(
-    plot.title = element_text(face = "bold"),
-    plot.caption = element_text(hjust = 0)
-  )
+  tema_tesis
 
-print(figura_amortizaciones_pct_pib)
-
-ggsave(
+guardar_figura(
   file.path(figures, "amortizaciones_pct_pib_municipal_2000_2009.png"),
   plot = figura_amortizaciones_pct_pib,
   width = 9,
@@ -1593,7 +2070,7 @@ ggsave(
   dpi = 300
 )
 
-############## PARTE 12. SGP COMO PORCENTAJE DEL PIB MUNICIPAL
+# 3.9. SGP como porcentaje del PIB municipal, 2002–2009
 
 sgp_pct_pib <- base %>%
   filter(
@@ -1624,12 +2101,13 @@ figura_sgp_pct_pib <- ggplot(
   sgp_pct_pib,
   aes(x = factor(ano, levels = 2002:2009), y = pct_pib)
 ) +
-  geom_col(fill = "#193C8C", width = 0.65) +
+  geom_col(fill = paleta_tesis[["azul"]], width = 0.65) +
   geom_text(
     aes(label = formato_pct(pct_pib)),
     vjust = -0.5,
-    color = "#193C8C",
-    size = 3.5
+    color = paleta_tesis[["azul"]],
+    size = 3.5,
+    family = "sans"
   ) +
   scale_x_discrete(drop = FALSE) +
   scale_y_continuous(
@@ -1637,23 +2115,16 @@ figura_sgp_pct_pib <- ggplot(
     expand = expansion(mult = c(0, 0.16))
   ) +
   labs(
-    title = "Figura X.Transferencias del SGP como % del PIB",
     x = NULL,
-    y = NULL,
+    y = "SGP / PIB (%)",
     caption = paste(
       "Fuente: Panel Municipal del CEDE. Cálculos propios.",
       sep = "\n"
     )
   ) +
-  theme_classic(base_size = 12) +
-  theme(
-    plot.title = element_text(face = "bold"),
-    plot.caption = element_text(hjust = 0)
-  )
+  tema_tesis
 
-print(figura_sgp_pct_pib)
-
-ggsave(
+guardar_figura(
   file.path(figures, "sgp_pct_pib_municipal_2002_2009.png"),
   plot = figura_sgp_pct_pib,
   width = 9,
@@ -1661,8 +2132,7 @@ ggsave(
   dpi = 300
 )
 
-
-############## PARTE 13. COMPOSICIÓN PROMEDIO DEL SGP POR CATEGORÍA LEY 617
+# 3.10. Composición promedio del SGP por categoría de la Ley 617, 2003–2010
 
 categorias_617 <- c("Especial", as.character(1:6))
 
@@ -1674,12 +2144,7 @@ componentes_sgp <- c(
   "Propósito general"                = "sgp_propgeneraltot"
 )
 
-colores_sgp <- c(
-  "Educación"                         = "#193C8C",
-  "Salud"                            = "#2C659F",
-  "Agua potable y saneamiento básico" = "#76A9D2",
-  "Propósito general"                = "#B5D2E9"
-)
+colores_sgp <- paleta_sgp[names(componentes_sgp)]
 
 # Verificar las variables necesarias
 variables_requeridas <- c(
@@ -1836,7 +2301,7 @@ tabla_porcentajes_sgp <- composicion_promedio_sgp %>%
 print(tabla_porcentajes_sgp, n = Inf, width = Inf)
 
 # 6. Graficar con los porcentajes centrados en cada segmento
-grafico_composicion_sgp <- ggplot(composicion_promedio_sgp) +
+grafico_composicion_sgp_categoria <- ggplot(composicion_promedio_sgp) +
   geom_rect(
     data = filter(composicion_promedio_sgp, participacion > 0),
     aes(
@@ -1859,7 +2324,8 @@ grafico_composicion_sgp <- ggplot(composicion_promedio_sgp) +
     ),
     size = 3.1,
     fontface = "bold",
-    show.legend = FALSE
+    show.legend = FALSE,
+    family = "sans"
   ) +
   scale_colour_identity() +
   scale_fill_manual(
@@ -1885,98 +2351,34 @@ grafico_composicion_sgp <- ggplot(composicion_promedio_sgp) +
     )
   ) +
   labs(
-    title = "Composición promedio del SGP por categoría municipal",
-    subtitle = "Categorías de la Ley 617 de 2000 | 2003–2010",
-    x = NULL,
-    y = NULL,
+    x = "Participación promedio",
+    y = "Categoría municipal",
     fill = NULL,
     caption = paste(
       "Fuente: Panel de Buen Gobierno del CEDE. Cálculos propios.",
-      "Nota: Se suman los recursos del SGP por componente, año y categoría municipal y se promedian sus participaciones anuales",
+      "Nota: Categorías de la Ley 617 de 2000, 2003–2010. Se suman los recursos del SGP por componente, año y categoría",
+      "municipal y se promedian sus participaciones anuales.",
       sep = "\n"
     )
   ) +
-  theme_minimal(base_size = 11) +
-  theme(
-    plot.title.position = "plot",
-    plot.title = element_text(
-      size = 18,
-      face = "bold",
-      colour = "#172B3E",
-      margin = margin(b = 5)
-    ),
-    plot.subtitle = element_text(
-      colour = "#465667",
-      margin = margin(b = 14)
-    ),
-    axis.text.y = element_text(
-      face = "bold",
-      colour = "#172B3E"
-    ),
-    axis.text.x = element_text(
-      colour = "#465667"
-    ),
-    panel.grid.major.x = element_line(
-      colour = "#E0E5EA",
-      linewidth = 0.3
-    ),
-    panel.grid.major.y = element_blank(),
-    panel.grid.minor = element_blank(),
-    legend.position = "bottom",
-    legend.text = element_text(
-      colour = "#273A4B"
-    ),
-    plot.caption.position = "plot",
-    plot.caption = element_text(
-      hjust = 0,
-      colour = "#465667",
-      margin = margin(t = 8)
-    ),
-    plot.margin = margin(14, 18, 12, 14)
-  )
+  tema_tesis
 
-print(grafico_composicion_sgp)
-
-# 7. Guardar la figura
-figures <- here::here("output", "figures")
-
-dir.create(
-  figures,
-  recursive = TRUE,
-  showWarnings = FALSE
-)
-
-ggsave(
+# Exportar y previsualizar
+guardar_figura(
   filename = file.path(
     figures,
     "composicion_promedio_sgp_categoria_617_2003_2010.png"
   ),
-  plot = grafico_composicion_sgp,
+  plot = grafico_composicion_sgp_categoria,
   width = 12,
   height = 6.5,
-  dpi = 300,
-  bg = "white"
+  dpi = 300
 )
 
-
-
-
-
-
-
-
-
-
-###############PARTE 14. EVOLUCIÓN Y COMPOSICIÓN DEL SGP MUNICIPAL
+# 3.11. Evolución y composición del SGP municipal, 2002–2023
 
 # 1. Preparar los componentes en millones de pesos de 2023
-colores_sgp <- c(
-  "Educación"                         = "#193C8C",
-  "Salud"                             = "#2C659F",
-  "Agua potable y saneamiento básico" = "#76A9D2",
-  "Propósito general"                 = "#7E8E9F",
-  "Asignaciones especiales"           = "#D4D9DF"
-)
+colores_sgp <- paleta_sgp
 
 componentes_sgp <- c(
   "educacion", "salud", "agua", "proposito_general", "asignaciones_especiales"
@@ -2063,7 +2465,7 @@ sgp_grafico <- sgp_anual %>%
     )
   )
 
-grafico_composicion_sgp <- ggplot(
+grafico_composicion_sgp_anual <- ggplot(
   sgp_grafico,
   aes(x = ano, y = billones, fill = componente)
 ) +
@@ -2087,7 +2489,6 @@ grafico_composicion_sgp <- ggplot(
   ) +
   guides(fill = guide_legend(nrow = 2, byrow = TRUE)) +
   labs(
-    title = "Evolución y composición del SGP municipal",
     x = NULL,
     y = "Billones de pesos de 2023",
     fill = NULL,
@@ -2097,32 +2498,22 @@ grafico_composicion_sgp <- ggplot(
       sep = "\n"
     )
   ) +
-  theme_minimal(base_size = 11) +
-  theme(
-    plot.title.position = "plot",
-    plot.title = element_text(size = 17, face = "bold", colour = "#172B3E"),
-    panel.grid.major.x = element_blank(),
-    panel.grid.minor = element_blank(),
-    legend.position = "bottom",
-    legend.text = element_text(size = 9),
-    plot.caption.position = "plot",
-    plot.caption = element_text(hjust = 0, colour = "#465667"),
-    plot.margin = margin(14, 18, 12, 14)
-  )
+  tema_tesis
 
-print(grafico_composicion_sgp)
-
-# 5. Guardar la figura
-ggsave(
+# Exportar y previsualizar
+guardar_figura(
   filename = file.path(figures, "composicion_sgp_municipal_2002_2023.png"),
-  plot = grafico_composicion_sgp,
+  plot = grafico_composicion_sgp_anual,
   width = 11,
   height = 6,
-  dpi = 300,
-  bg = "white"
+  dpi = 300
 )
 
-############## PARTE 14. CORRELACIÓN ANUAL ENTRE SGP Y DESEMBOLSOS
+# Alias original del gráfico anual (compatibilidad con otros scripts).
+grafico_composicion_sgp <- grafico_composicion_sgp_anual
+
+# 3.12. Correlación anual de Pearson entre SGP y desembolsos, 2002–2023
+
 # 1. Verificar las variables
 variables_correlacion <- c(
   "codmpio",
@@ -2246,6 +2637,7 @@ grafico_correlacion_sgp <- ggplot(
   datos_grafico_cor,
   aes(x = ano, y = correlacion)
 ) +
+  # Línea de referencia estadística: correlación igual a cero (no es una grilla).
   geom_hline(
     yintercept = 0,
     colour = "#7E8E9F",
@@ -2254,11 +2646,11 @@ grafico_correlacion_sgp <- ggplot(
   ) +
   geom_line(
     aes(group = tramo),
-    colour = "#193C8C",
+    colour = paleta_tesis[["azul"]],
     linewidth = 0.9
   ) +
   geom_point(
-    colour = "#193C8C",
+    colour = paleta_tesis[["azul"]],
     size = 2.5
   ) +
   geom_text(
@@ -2268,79 +2660,39 @@ grafico_correlacion_sgp <- ggplot(
     ),
     size = 3,
     colour = "#172B3E",
-    show.legend = FALSE
+    show.legend = FALSE,
+    family = "sans"
   ) +
   scale_x_continuous(
-    breaks = 2002:2023,
+    breaks = seq(2002, 2023, by = 3),
+    minor_breaks = NULL,
     expand = expansion(mult = c(0.025, 0.025))
   ) +
   scale_y_continuous(
-    breaks = seq(0, 1, by = 0.10),
+    breaks = seq(-1, 1, by = 0.10),
     labels = scales::label_number(
       accuracy = 0.01,
       decimal.mark = ","
     ),
-    limits = c(0, 1),
+    limits = c(if (any(datos_grafico_cor$correlacion < 0)) -1 else 0, 1),
     expand = expansion(mult = c(0, 0.05))
   ) +
   labs(
-    title = "Relación entre el SGP y los desembolsos de crédito municipal",
-    subtitle = "Correlación anual de Pearson entre municipios | 2002–2023",
     x = NULL,
     y = "Coeficiente de correlación",
     caption = paste(
       c(
         "Fuente: Panel de Buen Gobierno del CEDE. Cálculos propios.",
-        "Nota: Correlación anual de los montos totales en pesos constantes de 2023.",
+        "Nota: Correlación anual de Pearson entre municipios (2002–2023), con montos en pesos constantes de 2023.",
         nota_cobertura
       ),
       collapse = "\n"
     )
   ) +
-  theme_minimal(base_size = 11) +
-  theme(
-    plot.title.position = "plot",
-    plot.title = element_text(
-      size = 17,
-      face = "bold",
-      colour = "#172B3E",
-      margin = margin(b = 6)
-    ),
-    plot.subtitle = element_text(
-      colour = "#465667",
-      margin = margin(b = 14)
-    ),
-    axis.text.x = element_text(
-      angle = 45,
-      hjust = 1,
-      size = 9,
-      colour = "#465667"
-    ),
-    axis.text.y = element_text(colour = "#465667"),
-    axis.title.y = element_text(
-      colour = "#465667",
-      margin = margin(r = 10)
-    ),
-    panel.grid.major.x = element_blank(),
-    panel.grid.major.y = element_line(
-      colour = "#E0E5EA",
-      linewidth = 0.3
-    ),
-    panel.grid.minor = element_blank(),
-    plot.caption.position = "plot",
-    plot.caption = element_text(
-      hjust = 0,
-      size = 9,
-      colour = "#465667",
-      margin = margin(t = 10)
-    ),
-    plot.margin = margin(14, 18, 12, 14)
-  )
+  tema_tesis
 
-print(grafico_correlacion_sgp)
-
-# 5. Guardar la figura
-ggsave(
+# Exportar y previsualizar
+guardar_figura(
   filename = file.path(
     figures,
     "correlacion_anual_sgp_desembolsos_2002_2023.png"
@@ -2348,176 +2700,5 @@ ggsave(
   plot = grafico_correlacion_sgp,
   width = 13,
   height = 6.5,
-  dpi = 300,
-  bg = "white"
+  dpi = 300
 )
-
-
-
-############## ANEXO DISPONIBILIDAD TEMPORAL DE TODAS LAS VARIABLES
-
-# 1. Identificar todos los años presentes en base
-anios_base <- sort(unique(base$ano[!is.na(base$ano)]))
-
-if (length(anios_base) == 0) {
-  stop("La variable ano no contiene años disponibles.")
-}
-
-# Incluir años intermedios para identificar posibles vacíos
-anios_revision <- seq(min(anios_base), max(anios_base))
-
-cat(
-  "Período presente en base:",
-  min(anios_base), "a", max(anios_base), "\n"
-)
-
-cat(
-  "Años presentes:",
-  paste(anios_base, collapse = ", "), "\n"
-)
-
-# 2. Funciones de apoyo
-# Los ceros cuentan como información válida
-dato_valido <- function(x) {
-  if (is.numeric(x)) {
-    is.finite(x)
-  } else {
-    !is.na(x) & nzchar(trimws(as.character(x)))
-  }
-}
-
-# Resumir años consecutivos: 2002–2010, 2013–2023
-resumir_anios <- function(x) {
-  x <- sort(unique(x))
-  
-  if (length(x) == 0) {
-    return("Ninguno")
-  }
-  
-  grupos <- cumsum(c(TRUE, diff(x) != 1))
-  
-  paste(
-    vapply(
-      split(x, grupos),
-      function(z) {
-        if (length(z) == 1) {
-          as.character(z)
-        } else {
-          paste0(min(z), "–", max(z))
-        }
-      },
-      character(1)
-    ),
-    collapse = ", "
-  )
-}
-
-# 3. Revisar disponibilidad sin filtrar por período
-# Se excluyen únicamente registros sin año o código municipal válido
-base_revision <- base %>%
-  filter(
-    !is.na(ano),
-    dato_valido(codmpio)
-  )
-
-variables_revision <- names(base)
-
-# Convertir a indicadores de disponibilidad antes de pasar a formato largo
-disponibilidad_larga <- base_revision %>%
-  transmute(
-    .anio_revision = ano,
-    .municipio_revision = codmpio,
-    across(
-      all_of(variables_revision),
-      dato_valido
-    )
-  ) %>%
-  pivot_longer(
-    cols = all_of(variables_revision),
-    names_to = "variable",
-    values_to = "disponible"
-  )
-
-# Contar municipios distintos, no filas
-conteo_anual <- disponibilidad_larga %>%
-  group_by(variable, ano = .anio_revision) %>%
-  summarise(
-    municipios_con_datos = n_distinct(
-      .municipio_revision[disponible]
-    ),
-    .groups = "drop"
-  )
-
-cobertura_anual <- expand_grid(
-  variable = variables_revision,
-  ano = anios_revision
-) %>%
-  left_join(
-    conteo_anual,
-    by = c("variable", "ano")
-  ) %>%
-  mutate(
-    municipios_con_datos = coalesce(
-      municipios_con_datos, 0L
-    )
-  )
-
-# 4. Resumen del período disponible por variable
-resumen_disponibilidad <- cobertura_anual %>%
-  group_by(variable) %>%
-  summarise(
-    primer_anio = if (any(municipios_con_datos > 0)) {
-      min(ano[municipios_con_datos > 0])
-    } else {
-      NA_integer_
-    },
-    
-    ultimo_anio = if (any(municipios_con_datos > 0)) {
-      max(ano[municipios_con_datos > 0])
-    } else {
-      NA_integer_
-    },
-    
-    numero_anios_con_datos = sum(
-      municipios_con_datos > 0
-    ),
-    
-    periodos_con_datos = resumir_anios(
-      ano[municipios_con_datos > 0]
-    ),
-    
-    # Vacíos únicamente entre el primer y último año con datos
-    vacios_internos = if (any(municipios_con_datos > 0)) {
-      resumir_anios(
-        ano[
-          municipios_con_datos == 0 &
-            ano >= min(ano[municipios_con_datos > 0]) &
-            ano <= max(ano[municipios_con_datos > 0])
-        ]
-      )
-    } else {
-      "Sin información"
-    },
-    
-    .groups = "drop"
-  ) %>%
-  arrange(match(variable, variables_revision))
-
-View(resumen_disponibilidad)
-
-print(
-  resumen_disponibilidad,
-  n = Inf,
-  width = Inf
-)
-
-# 5. Detalle: municipios con datos por variable y año
-tabla_municipios_por_anio <- cobertura_anual %>%
-  pivot_wider(
-    names_from = ano,
-    values_from = municipios_con_datos,
-    names_prefix = "anio_"
-  ) %>%
-  arrange(match(variable, variables_revision))
-
-View(tabla_municipios_por_anio)
