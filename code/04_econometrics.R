@@ -6,7 +6,9 @@ rm(list = ls())
 # PAQUETES
 paquetes <- c(
   "tidyverse",
+  "tinytex",
   "haven",
+  "lmtest",
   "here",
   "skimr",
   "plotly",
@@ -30,7 +32,9 @@ paquetes <- c(
   "fixest",
   "MatchIt",
   "modelsummary",
-  "ggplot2"
+  "ggplot2",
+  "stargazer",
+  "sandwich"
 )
 
 paquetes_faltantes <- setdiff(paquetes, rownames(installed.packages()))
@@ -42,28 +46,86 @@ if (length(paquetes_faltantes) > 0) {
   )
 }
 
-# usa maps a través de ggplot2::map_data().
-invisible(
-  lapply(setdiff(paquetes, "maps"), library, character.only = TRUE)
-)
-
-# RUTAS
-root <- here::here() # Función here sirve para buscar la raíz de proyecto
-
-data <- here::here("data", "raw")
-
-processed <- here::here("data", "processed")
+# RUTAS ----
 
 figures <- here::here("output", "figures")
-
 tables <- here::here("output", "tables")
 
-# 1. Cargar la misma base de 03_descriptives
-base <- readRDS(here::here("data", "processed", "base.rds"))
+# CARGA DE LA BASE ----
 
-################ BLOQUE 0. PREPARACIÓN DE LA BASE ################
+base <- readRDS(
+  here::here("data", "processed", "base.rds")
+)
 
-# 1. Preparar el panel
+
+# DIAGNÓSTICO DE LA MUESTRA ----
+
+# Filtros secuenciales
+
+f0 <- base
+
+f1 <- f0 %>%
+  filter(between(ano, 2002, 2023))
+
+f2 <- f1 %>%
+  filter(!is.na(codmpio))
+
+f3 <- f2 %>%
+  filter(is.finite(pobl_tot))
+
+f4 <- f3 %>%
+  filter(pobl_tot > 0)
+
+# Tabla de pérdida de observaciones
+
+diagnostico_muestra <- tibble(
+  etapa = c(
+    "Base original",
+    "Periodo 2002-2023",
+    "Código municipal válido (no NA)",
+    "Población finita",
+    "Población positiva"
+  ),
+  observaciones = c(
+    nrow(f0),
+    nrow(f1),
+    nrow(f2),
+    nrow(f3),
+    nrow(f4)
+  )
+) %>%
+  mutate(
+    eliminadas = lag(
+      observaciones,
+      default = nrow(base)
+    ) - observaciones,
+    porcentaje_eliminado = round(
+      eliminadas / nrow(base) * 100, 2
+    )
+  )
+
+print(diagnostico_muestra)
+
+# Identificar observaciones con población no positiva
+
+f3 %>%
+  filter(pobl_tot <= 0) %>%
+  select(codmpio, ano, pobl_tot) %>%
+  arrange(codmpio, ano) %>%
+  print(n = Inf)
+
+# Se excluyen 23 observaciones municipio-año con población
+# igual a cero, correspondientes a periodos anteriores al
+# primer año completo de existencia de cuatro municipios:
+# Norosí, Guachené, San José de Uré y Tuchín.
+# Fuentes: DANE (Colombia estadística 2000-2009)
+# y DNP (CONPES Social 119 de 2008).
+
+
+# BLOQUE 0. PREPARACIÓN DE LA BASE ----
+
+## 0.1. Preparar el panel ----
+
 datos <- base %>%
   filter(
     between(ano, 2002, 2023),
@@ -80,10 +142,12 @@ datos <- base %>%
     sgp_pg_pc = sgp_propgeneraltot_real2023 * 1e6 / pobl_tot
   )
 
-# 3. Verificar la estructura del panel
+## 0.2. Verificar la estructura del panel ----
+
 stopifnot(!anyDuplicated(datos[c("codmpio", "ano")]))
 
-# 4. Conservar el panel sin exigir todos los controles
+## 0.3. Conservar el panel sin exigir todos los controles ----
+
 panel_fe <- datos
 
 panel_fe %>%
@@ -94,14 +158,15 @@ panel_fe %>%
     anio_final = max(ano)
   )
 
-################ BLOQUE 1. REGRESIÓN DISCONTINUA ################
 
-# 1. Parámetros del modelo
+# BLOQUE 1. REGRESIÓN DISCONTINUA ----
+
+## 1.1. Parámetros y selección de la muestra ----
+
 umbral <- 25000
 ventana <- 5000
 
-# 2. Seleccionar municipios cercanos al umbral
-panel_rd <- datos %>%
+panel_rd <- panel_fe %>%
   filter(
     between(ano, 2008, 2023),
     abs(pobl_tot - umbral) < ventana
@@ -111,38 +176,447 @@ panel_rd <- datos %>%
     di = as.integer(pobl_tot < umbral)
   )
 
-# 3. Modelo de uso del crédito
-rd_uso <- feols(
-  uso_pp ~ di * xi | ano,
-  data = panel_rd,
-  vcov = ~codmpio
-)
 
-# 4. Modelo de desembolsos por habitante
-rd_desembolsos <- feols(
-  desembolsos_pc_real2023 ~ di * xi | ano,
-  data = panel_rd,
-  vcov = ~codmpio
-)
+## 1.2. Discontinuidad en las transferencias del SGP ----
 
-# 5. Modelo de recaudo tributario por habitante
-rd_recaudo <- feols(
-  recaudo_tributario_pc_real2023 ~ di * xi | ano,
-  data = panel_rd,
-  vcov = ~codmpio
-)
-
-# 6. Verificar la discontinuidad en las transferencias
 rd_sgp_pg <- feols(
   sgp_pg_pc ~ di * xi | ano,
   data = panel_rd,
   vcov = ~codmpio
 )
 
-# 7. Revisar resultados
-etable(rd_uso, rd_desembolsos, rd_recaudo)
+rd_sgp_total <- feols(
+  sgp_pc_real2023 ~ di * xi | ano,
+  data = panel_rd,
+  vcov = ~codmpio
+)
 
-summary(rd_sgp_pg)
+etable(rd_sgp_pg, rd_sgp_total)
+
+
+## 1.3. Modelos sin controles ----
+
+rd_uso_1 <- feols(
+  uso_pp ~ di * xi,
+  data = panel_rd,
+  vcov = ~codmpio
+)
+
+rd_desembolsos_1 <- feols(
+  desembolsos_pc_real2023 ~ di * xi,
+  data = panel_rd,
+  vcov = ~codmpio
+)
+
+rd_sostenibilidad_1 <- feols(
+  sostenibilidad_proxy ~ di * xi,
+  data = panel_rd,
+  vcov = ~codmpio
+)
+
+rd_recaudo_1 <- feols(
+  recaudo_tributario_pc_real2023 ~ di * xi,
+  data = panel_rd,
+  vcov = ~codmpio
+)
+
+rd_inversion_1 <- feols(
+  inversion_pc ~ di * xi,
+  data = panel_rd,
+  vcov = ~codmpio
+)
+
+etable(
+  rd_uso_1,
+  rd_desembolsos_1,
+  rd_sostenibilidad_1,
+  rd_recaudo_1,
+  rd_inversion_1
+)
+
+
+## 1.4. Modelos sin controles y EF de año ----
+
+rd_uso_2 <- feols(
+  uso_pp ~ di * xi | ano,
+  data = panel_rd,
+  vcov = ~codmpio
+)
+
+rd_desembolsos_2 <- feols(
+  desembolsos_pc_real2023 ~ di * xi | ano,
+  data = panel_rd,
+  vcov = ~codmpio
+)
+
+rd_sostenibilidad_2 <- feols(
+  sostenibilidad_proxy ~ di * xi | ano,
+  data = panel_rd,
+  vcov = ~codmpio
+)
+
+rd_recaudo_2 <- feols(
+  recaudo_tributario_pc_real2023 ~ di * xi | ano,
+  data = panel_rd,
+  vcov = ~codmpio
+)
+
+rd_inversion_2 <- feols(
+  inversion_pc ~ di * xi | ano,
+  data = panel_rd,
+  vcov = ~codmpio
+)
+
+etable(
+  rd_uso_2,
+  rd_desembolsos_2,
+  rd_sostenibilidad_2,
+  rd_recaudo_2,
+  rd_inversion_2
+)
+
+
+## 1.5. Modelos con controles y EF de año ----
+
+# Ruralidad anterior al tratamiento (2007).
+# Se excluye oficinas_pre por ausencia de variabilidad:
+# 312 municipios con información faltante.
+# 807 municipios con valores iguales a cero.
+# Ningún municipio con valores positivos.
+
+controles_base <- panel_fe %>%
+  filter(ano == 2007) %>%
+  select(
+    codmpio,
+    indrural_pre = indrural
+  )
+
+panel_rd <- panel_rd %>%
+  left_join(controles_base, by = "codmpio")
+
+# Utilización del crédito
+
+rd_uso_3 <- feols(
+  uso_pp ~ di * xi +
+    disbogota + discapital + dismdo +
+    altura + indrural_pre | ano,
+  data = panel_rd,
+  vcov = ~codmpio
+)
+
+# Desembolsos per cápita
+
+rd_desembolsos_3 <- feols(
+  desembolsos_pc_real2023 ~ di * xi +
+    disbogota + discapital + dismdo +
+    altura + indrural_pre | ano,
+  data = panel_rd,
+  vcov = ~codmpio
+)
+
+# Sostenibilidad aproximada
+
+rd_sostenibilidad_3 <- feols(
+  sostenibilidad_proxy ~ di * xi +
+    disbogota + discapital + dismdo +
+    altura + indrural_pre | ano,
+  data = panel_rd,
+  vcov = ~codmpio
+)
+
+# Recaudo tributario per cápita
+
+rd_recaudo_3 <- feols(
+  recaudo_tributario_pc_real2023 ~ di * xi +
+    disbogota + discapital + dismdo +
+    altura + indrural_pre | ano,
+  data = panel_rd,
+  vcov = ~codmpio
+)
+
+# Inversión pública per cápita
+
+rd_inversion_3 <- feols(
+  inversion_pc ~ di * xi +
+    disbogota + discapital + dismdo +
+    altura + indrural_pre | ano,
+  data = panel_rd,
+  vcov = ~codmpio
+)
+
+etable(
+  rd_uso_3,
+  rd_desembolsos_3,
+  rd_sostenibilidad_3,
+  rd_recaudo_3,
+  rd_inversion_3
+)
+
+
+## 1.6. Histograma de distribución poblacional ----
+
+grafico_rd <- ggplot(
+  panel_rd,
+  aes(x = pobl_tot)
+) +
+  geom_histogram(
+    binwidth = 500,
+    boundary = umbral,
+    closed = "left",
+    fill = "#172B3E",
+    color = "white"
+  ) +
+  geom_vline(
+    xintercept = umbral,
+    color = "red",
+    linetype = "dashed",
+    linewidth = 0.8
+  ) +
+  scale_x_continuous(
+    breaks = seq(20000, 30000, by = 2500),
+    labels = scales::label_number(
+      big.mark = ".",
+      decimal.mark = ","
+    )
+  ) +
+  scale_y_continuous(
+    expand = expansion(mult = c(0, 0.05))
+  ) +
+  labs(
+    x = "Población municipal",
+    y = "Frecuencia municipio-año"
+  ) +
+  theme_classic(
+    base_size = 12,
+    base_family = "serif"
+  ) +
+  theme(
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank(),
+    axis.line = element_line(
+      color = "black",
+      linewidth = 0.4
+    ),
+    axis.text = element_text(
+      color = "black"
+    ),
+    axis.title = element_text(
+      color = "black"
+    )
+  )
+
+print(grafico_rd)
+
+
+## 1.7. Etiquetas de las variables ----
+
+etiquetas <- c(
+  "(Intercept)" = "Constante",
+  di = "Elegibilidad SGP",
+  xi = "Población centrada",
+  "di:xi" = "Elegibilidad x población",
+  disbogota = "Distancia a Bogotá",
+  discapital = "Distancia a la capital",
+  dismdo = "Distancia al mercado",
+  altura = "Altitud",
+  indrural_pre = "Ruralidad inicial",
+  ano = "Año",
+  uso_pp = "Uso del crédito",
+  desembolsos_pc_real2023 = "Desembolsos pc",
+  sostenibilidad_proxy = "Sostenibilidad",
+  recaudo_tributario_pc_real2023 = "Recaudo pc",
+  inversion_pc = "Inversión pc",
+  sgp_pg_pc = "SGP Propósito General",
+  sgp_pc_real2023 = "SGP total"
+)
+
+
+## 1.8. Exportación de tablas LaTeX ----
+
+# Tabla 1. Discontinuidad en las transferencias
+
+etable(
+  rd_sgp_pg,
+  rd_sgp_total,
+  dict = etiquetas,
+  tex = TRUE,
+  style.tex = style.tex("aer"),
+  digits = 3,
+  title = "Discontinuidad en las transferencias del SGP",
+  label = "tab:rd_transferencias",
+  notes = paste(
+    "Errores estándar agrupados por municipio.",
+    "Periodo 2008--2023.",
+    "Umbral de 25.000 habitantes.",
+    "Ancho de banda de 5.000 habitantes.",
+    "Valores monetarios en pesos constantes de 2023 por habitante."
+  ),
+  file = file.path(
+    tables, "rd_transferencias.tex"
+  ),
+  replace = TRUE
+)
+
+
+# Tabla 2. Modelos sin controles
+
+etable(
+  rd_uso_1,
+  rd_desembolsos_1,
+  rd_sostenibilidad_1,
+  rd_recaudo_1,
+  rd_inversion_1,
+  dict = etiquetas,
+  tex = TRUE,
+  style.tex = style.tex("aer"),
+  digits = 3,
+  title = "Regresión discontinua sin controles",
+  label = "tab:rd_sin_controles",
+  notes = paste(
+    "Errores estándar agrupados por municipio.",
+    "Periodo 2008--2023.",
+    "Umbral de 25.000 habitantes.",
+    "Ancho de banda de 5.000 habitantes."
+  ),
+  file = file.path(
+    tables, "rd_sin_controles.tex"
+  ),
+  replace = TRUE
+)
+
+
+# Tabla 3. Modelos con efectos fijos de año
+
+etable(
+  rd_uso_2,
+  rd_desembolsos_2,
+  rd_sostenibilidad_2,
+  rd_recaudo_2,
+  rd_inversion_2,
+  dict = etiquetas,
+  tex = TRUE,
+  style.tex = style.tex("aer"),
+  digits = 3,
+  title = "Regresión discontinua con efectos fijos de año",
+  label = "tab:rd_ef_anio",
+  notes = paste(
+    "Errores estándar agrupados por municipio.",
+    "Periodo 2008--2023.",
+    "Umbral de 25.000 habitantes.",
+    "Ancho de banda de 5.000 habitantes.",
+    "Todos los modelos incluyen efectos fijos de año."
+  ),
+  file = file.path(
+    tables, "rd_ef_anio.tex"
+  ),
+  replace = TRUE
+)
+
+
+# Tabla 4. Modelos con controles y EF de año
+
+etable(
+  rd_uso_3,
+  rd_desembolsos_3,
+  rd_sostenibilidad_3,
+  rd_recaudo_3,
+  rd_inversion_3,
+  dict = etiquetas,
+  tex = TRUE,
+  style.tex = style.tex("aer"),
+  digits = 3,
+  title = "Regresión discontinua con controles",
+  label = "tab:rd_con_controles",
+  notes = paste(
+    "Errores estándar agrupados por municipio.",
+    "Periodo 2008--2023.",
+    "Umbral de 25.000 habitantes.",
+    "Ancho de banda de 5.000 habitantes.",
+    "Todos los modelos incluyen efectos fijos de año.",
+    "Ruralidad medida en 2007."
+  ),
+  file = file.path(
+    tables, "rd_con_controles.tex"
+  ),
+  replace = TRUE
+)
+
+
+## 1.9. Exportación del histograma ----
+
+# PNG
+
+ggsave(
+  filename = file.path(
+    figures, "rd_histograma.png"
+  ),
+  plot = grafico_rd,
+  width = 8,
+  height = 5,
+  dpi = 300,
+  bg = "white"
+)
+
+# PDF
+
+ggsave(
+  filename = file.path(
+    figures, "rd_histograma.pdf"
+  ),
+  plot = grafico_rd,
+  width = 8,
+  height = 5,
+  device = "pdf",
+  bg = "white"
+)
+
+
+## 1.10. Visualización de las tablas en R ----
+
+# Tabla 1. Transferencias del SGP
+
+etable(
+  rd_sgp_pg,
+  rd_sgp_total,
+  dict = etiquetas,
+  digits = 3
+)
+
+# Tabla 2. Modelos sin controles
+
+etable(
+  rd_uso_1,
+  rd_desembolsos_1,
+  rd_sostenibilidad_1,
+  rd_recaudo_1,
+  rd_inversion_1,
+  dict = etiquetas,
+  digits = 3
+)
+
+# Tabla 3. Modelos con EF de año
+
+etable(
+  rd_uso_2,
+  rd_desembolsos_2,
+  rd_sostenibilidad_2,
+  rd_recaudo_2,
+  rd_inversion_2,
+  dict = etiquetas,
+  digits = 3
+)
+
+# Tabla 4. Modelos con controles y EF de año
+
+etable(
+  rd_uso_3,
+  rd_desembolsos_3,
+  rd_sostenibilidad_3,
+  rd_recaudo_3,
+  rd_inversion_3,
+  dict = etiquetas,
+  digits = 3
+)
 
 ################ BLOQUE 2. PSM-DID ################
 

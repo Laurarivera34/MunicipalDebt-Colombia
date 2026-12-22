@@ -1,0 +1,40 @@
+
+\begin{table}[htbp]
+   \caption{\label{tab:rd_con_controles} Regresión discontinua con controles}
+   \bigskip
+   \centering
+   \begin{tabular}{lccccc}
+      \toprule
+                               & Uso del crédito & Desembolsos pc  & Sostenibilidad & Recaudo pc         & Inversión pc\\  
+                               & (1)             & (2)             & (3)            & (4)                & (5)\\  
+      \midrule 
+      Elegibilidad SGP         & 2.65            & 5,351.1         & 99.1           & 45,249.6           & -171,805.6\\   
+                               & (4.76)          & (8,141.4)       & (108.0)        & (73,259.7)         & (220,239.7)\\   
+      Población centrada       & 0.001           & 1.26            & 0.039          & -9.47              & 21.4\\   
+                               & (0.001)         & (2.54)          & (0.034)        & (15.3)             & (53.4)\\   
+      Distancia a Bogotá       & -0.002          & -2.76           & 0.120          & -307.1$^{*}$       & 256.2\\   
+                               & (0.010)         & (14.6)          & (0.208)        & (175.3)            & (525.5)\\   
+      Distancia a la capital   & 0.007           & -17.6           & -0.309         & 17.7               & -1,546.7\\   
+                               & (0.022)         & (36.8)          & (0.331)        & (256.9)            & (1,006.4)\\   
+      Distancia al mercado     & -0.015          & 24.0            & -0.175         & 151.5              & 2,179.6$^{*}$\\   
+                               & (0.019)         & (30.4)          & (0.502)        & (323.0)            & (1,160.1)\\   
+      Altitud                  & 0.006$^{**}$    & 4.37            & 0.078          & 110.5$^{*}$        & -143.9\\   
+                               & (0.003)         & (4.17)          & (0.097)        & (66.8)             & (127.8)\\   
+      Ruralidad inicial        & -8.48           & -18,911.6$^{*}$ & 214.6          & -541,067.8$^{***}$ & -425,109.6\\   
+                               & (7.77)          & (10,265.4)      & (257.3)        & (148,222.9)        & (458,146.2)\\   
+      Elegibilidad x población & -0.002          & -0.182          & -0.037         & 24.7               & -194.5$^{*}$\\   
+                               & (0.002)         & (3.16)          & (0.035)        & (36.0)             & (105.6)\\   
+       \\
+      Observations             & 1,479           & 1,479           & 358            & 1,479              & 389\\  
+      R$^2$                    & 0.10322         & 0.06206         & 0.02956        & 0.14268            & 0.09232\\  
+      Within R$^2$             & 0.02274         & 0.00578         & 0.00769        & 0.13253            & 0.06882\\  
+       \\
+      Año fixed effects        & $\checkmark$    & $\checkmark$    & $\checkmark$   & $\checkmark$       & $\checkmark$\\   
+      \bottomrule
+   \end{tabular}
+   
+   \par \raggedright 
+   Errores estándar agrupados por municipio. Periodo 2008--2023. Umbral de 25.000 habitantes. Ancho de banda de 5.000 habitantes. Todos los modelos incluyen efectos fijos de año. Ruralidad medida en 2007.
+\end{table}
+
+
