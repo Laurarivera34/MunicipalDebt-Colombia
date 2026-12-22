@@ -1,30 +1,36 @@
 
 \begin{table}[htbp]
-   \caption{\label{tab:rd_ef_anio} Regresión discontinua con efectos fijos de año}
-   \bigskip
    \centering
-   \begin{tabular}{lccccc}
-      \toprule
-                               & Uso del crédito & Desembolsos pc & Sostenibilidad & Recaudo pc    & Inversión pc\\  
-                               & (1)             & (2)            & (3)            & (4)           & (5)\\  
-      \midrule 
-      Elegibilidad SGP         & -1.04           & 2,761.8        & 367.5          & -7,547.4      & -93,824.2\\   
-                               & (4.08)          & (6,335.8)      & (366.9)        & (56,782.5)    & (222,586.4)\\   
-      Población centrada       & 0.0005          & 0.766          & 0.025          & -18.1         & 29.0\\   
-                               & (0.001)         & (1.85)         & (0.025)        & (15.3)        & (51.1)\\   
-      Elegibilidad x población & -0.002          & -0.878         & -0.002         & 31.9          & -195.3$^{*}$\\   
-                               & (0.002)         & (2.47)         & (0.038)        & (29.2)        & (108.4)\\   
-       \\
-      Observations             & 2,063           & 2,063          & 538            & 2,152         & 389\\  
-      R$^2$                    & 0.11912         & 0.06997        & 0.02152        & 0.02107       & 0.04907\\  
-      Within R$^2$             & 0.00186         & 0.00020        & 0.00638        & 0.00248       & 0.02446\\  
-       \\
-      Año fixed effects        & $\checkmark$    & $\checkmark$   & $\checkmark$   & $\checkmark$  & $\checkmark$\\   
-      \bottomrule
-   \end{tabular}
-   
-   \par \raggedright 
-   Errores estándar agrupados por municipio. Periodo 2008--2023. Umbral de 25.000 habitantes. Ancho de banda de 5.000 habitantes. Todos los modelos incluyen efectos fijos de año.
+   \small
+   \begin{adjustbox}{max width=\textwidth,center}
+      \begin{threeparttable}[b]
+         \caption{\label{tab:rd_ef_anio} Regresión discontinua con efectos fijos de año}
+         \bigskip
+         \begin{tabular}{lccccc}
+            \toprule
+                                             & \makecell{Uso del\\crédito}    & \makecell{Desembolsos\\per cápita}    & \makecell{Sostenibilidad\\aproximada}    & \makecell{Recaudo\\per cápita}    & \makecell{Inversión\\per cápita}\\     
+                                             & (1)                            & (2)                                   & (3)                                      & (4)                               & (5)\\  
+            \midrule 
+            Elegibilidad al SGP              & -1.04                          & 2,761.8                               & 367.5                                    & -7,547.4                          & -93,824.2\\   
+                                             & (4.08)                         & (6,335.8)                             & (366.9)                                  & (56,782.5)                        & (222,586.4)\\   
+            Población centrada               & 0.0005                         & 0.766                                 & 0.025                                    & -18.1                             & 29.0\\   
+                                             & (0.001)                        & (1.85)                                & (0.025)                                  & (15.3)                            & (51.1)\\   
+            Elegibilidad $\times$ población  & -0.002                         & -0.878                                & -0.002                                   & 31.9                              & -195.3$^{*}$\\   
+                                             & (0.002)                        & (2.47)                                & (0.038)                                  & (29.2)                            & (108.4)\\   
+            Observaciones                    & 2,063                          & 2,063                                 & 538                                      & 2,152                             & 389\\  
+            $R^2$                            & 0.119                          & 0.070                                 & 0.021                                    & 0.021                             & 0.049\\  
+            $R^2$ intragrupos                & 0.002                          & 0.0002                                & 0.006                                    & 0.002                             & 0.024\\  
+            Efectos fijos de año             & Sí                             & Sí                                    & Sí                                       & Sí                                & Sí\\  
+            \bottomrule
+         \end{tabular}
+         
+         \begin{tablenotes}\footnotesize
+            \item \textit{Notas:} Estimaciones mediante regresión discontinua local lineal para el periodo 2008--2023. Umbral poblacional de 25.000 habitantes y ancho de banda de 5.000 habitantes. La utilización del crédito se expresa en una escala de 0 a 100. Los desembolsos, el recaudo y la inversión se expresan en pesos constantes de 2023 por habitante. La sostenibilidad corresponde a un indicador aproximado. Todos los modelos incluyen efectos fijos de año. Errores estándar agrupados por municipio entre paréntesis.
+            \item $^{***}p<0.01$, $^{**}p<0.05$, $^{*}p<0.10$.
+            \item \textit{Fuente:} Elaboración propia.
+         \end{tablenotes}
+      \end{threeparttable}
+   \end{adjustbox}
 \end{table}
 
 

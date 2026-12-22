@@ -160,6 +160,7 @@ panel_fe %>%
 
 
 # BLOQUE 1. REGRESIÓN DISCONTINUA ----
+# BLOQUE 1. REGRESIÓN DISCONTINUA ----
 
 ## 1.1. Parámetros y selección de la muestra ----
 
@@ -364,7 +365,8 @@ grafico_rd <- ggplot(
     boundary = umbral,
     closed = "left",
     fill = "#172B3E",
-    color = "white"
+    color = "white",
+    linewidth = 0.3
   ) +
   geom_vline(
     xintercept = umbral,
@@ -408,48 +410,120 @@ grafico_rd <- ggplot(
 print(grafico_rd)
 
 
-## 1.7. Etiquetas de las variables ----
+## 1.7. Etiquetas y formato académico de las tablas ----
+
+# Diccionario de variables
 
 etiquetas <- c(
   "(Intercept)" = "Constante",
-  di = "Elegibilidad SGP",
+  di = "Elegibilidad al SGP",
   xi = "Población centrada",
-  "di:xi" = "Elegibilidad x población",
+  "di:xi" = "Elegibilidad $\\times$ población",
   disbogota = "Distancia a Bogotá",
   discapital = "Distancia a la capital",
   dismdo = "Distancia al mercado",
   altura = "Altitud",
   indrural_pre = "Ruralidad inicial",
-  ano = "Año",
-  uso_pp = "Uso del crédito",
-  desembolsos_pc_real2023 = "Desembolsos pc",
-  sostenibilidad_proxy = "Sostenibilidad",
-  recaudo_tributario_pc_real2023 = "Recaudo pc",
-  inversion_pc = "Inversión pc",
+  ano = "Efectos fijos de año",
+  uso_pp = "Uso del\ncrédito",
+  desembolsos_pc_real2023 = "Desembolsos\nper cápita",
+  sostenibilidad_proxy = "Sostenibilidad\naproximada",
+  recaudo_tributario_pc_real2023 = "Recaudo\nper cápita",
+  inversion_pc = "Inversión\nper cápita",
   sgp_pg_pc = "SGP Propósito General",
   sgp_pc_real2023 = "SGP total"
 )
 
+# Formato académico AER
+
+formato_aer <- style.tex(
+  main = "aer",
+  fixef.title = "",
+  fixef.suffix = "",
+  fixef.where = "stats",
+  yesNo = c("Sí", "No"),
+  stats.title = "",
+  tpt = TRUE,
+  notes.tpt.intro = "\\footnotesize",
+  tablefoot = FALSE,
+  fontsize = "small",
+  adjustbox = "max width=\\textwidth,center"
+)
+
+# Estadísticas de ajuste en español
+
+fitstat_register(
+  "obs_es",
+  function(x) nobs(x),
+  alias = "Observaciones"
+)
+
+fitstat_register(
+  "r2_es",
+  function(x) as.numeric(r2(x, "r2")),
+  alias = "$R^2$"
+)
+
+fitstat_register(
+  "wr2_es",
+  function(x) as.numeric(r2(x, "wr2")),
+  alias = "$R^2$ intragrupos"
+)
+
+# Convención de significancia de las tablas LaTeX.
+# No modifica los valores p ni los errores estándar.
+
+significancia <- c(
+  "***" = 0.01,
+  "**" = 0.05,
+  "*" = 0.10
+)
+
+nota_significancia <- paste(
+  "$^{***}p<0.01$,",
+  "$^{**}p<0.05$,",
+  "$^{*}p<0.10$."
+)
+
+nota_fuente <- "*Fuente:* Elaboración propia."
+
 
 ## 1.8. Exportación de tablas LaTeX ----
 
-# Tabla 1. Discontinuidad en las transferencias
+# Tabla 1. Discontinuidad en las transferencias ----
 
 etable(
   rd_sgp_pg,
   rd_sgp_total,
   dict = etiquetas,
   tex = TRUE,
-  style.tex = style.tex("aer"),
+  style.tex = formato_aer,
   digits = 3,
+  digits.stats = 3,
+  signif.code = significancia,
+  fitstat = ~obs_es + r2_es + wr2_es,
+  headers = list(
+    " " = c(
+      "Pesos de 2023 per cápita",
+      "Pesos de 2023 per cápita"
+    )
+  ),
   title = "Discontinuidad en las transferencias del SGP",
   label = "tab:rd_transferencias",
-  notes = paste(
-    "Errores estándar agrupados por municipio.",
-    "Periodo 2008--2023.",
-    "Umbral de 25.000 habitantes.",
-    "Ancho de banda de 5.000 habitantes.",
-    "Valores monetarios en pesos constantes de 2023 por habitante."
+  notes = c(
+    paste(
+      "*Notas:* Estimaciones mediante regresión",
+      "discontinua local lineal para el periodo 2008--2023.",
+      "Umbral poblacional de 25.000 habitantes",
+      "y ancho de banda de 5.000 habitantes.",
+      "Valores monetarios expresados en pesos",
+      "constantes de 2023 por habitante.",
+      "Los modelos incluyen efectos fijos de año.",
+      "Errores estándar agrupados por municipio",
+      "entre paréntesis."
+    ),
+    nota_significancia,
+    nota_fuente
   ),
   file = file.path(
     tables, "rd_transferencias.tex"
@@ -458,7 +532,7 @@ etable(
 )
 
 
-# Tabla 2. Modelos sin controles
+# Tabla 2. Modelos sin controles ----
 
 etable(
   rd_uso_1,
@@ -468,15 +542,31 @@ etable(
   rd_inversion_1,
   dict = etiquetas,
   tex = TRUE,
-  style.tex = style.tex("aer"),
+  style.tex = formato_aer,
   digits = 3,
+  digits.stats = 3,
+  signif.code = significancia,
+  fitstat = ~obs_es + r2_es,
   title = "Regresión discontinua sin controles",
   label = "tab:rd_sin_controles",
-  notes = paste(
-    "Errores estándar agrupados por municipio.",
-    "Periodo 2008--2023.",
-    "Umbral de 25.000 habitantes.",
-    "Ancho de banda de 5.000 habitantes."
+  notes = c(
+    paste(
+      "*Notas:* Estimaciones mediante regresión",
+      "discontinua local lineal para el periodo 2008--2023.",
+      "Umbral poblacional de 25.000 habitantes",
+      "y ancho de banda de 5.000 habitantes.",
+      "La utilización del crédito se expresa",
+      "en una escala de 0 a 100.",
+      "Los desembolsos, el recaudo y la inversión",
+      "se expresan en pesos constantes de 2023 por habitante.",
+      "La sostenibilidad corresponde a un indicador aproximado.",
+      "Los modelos no incluyen controles",
+      "ni efectos fijos de año.",
+      "Errores estándar agrupados por municipio",
+      "entre paréntesis."
+    ),
+    nota_significancia,
+    nota_fuente
   ),
   file = file.path(
     tables, "rd_sin_controles.tex"
@@ -485,7 +575,7 @@ etable(
 )
 
 
-# Tabla 3. Modelos con efectos fijos de año
+# Tabla 3. Modelos con efectos fijos de año ----
 
 etable(
   rd_uso_2,
@@ -495,16 +585,30 @@ etable(
   rd_inversion_2,
   dict = etiquetas,
   tex = TRUE,
-  style.tex = style.tex("aer"),
+  style.tex = formato_aer,
   digits = 3,
+  digits.stats = 3,
+  signif.code = significancia,
+  fitstat = ~obs_es + r2_es + wr2_es,
   title = "Regresión discontinua con efectos fijos de año",
   label = "tab:rd_ef_anio",
-  notes = paste(
-    "Errores estándar agrupados por municipio.",
-    "Periodo 2008--2023.",
-    "Umbral de 25.000 habitantes.",
-    "Ancho de banda de 5.000 habitantes.",
-    "Todos los modelos incluyen efectos fijos de año."
+  notes = c(
+    paste(
+      "*Notas:* Estimaciones mediante regresión",
+      "discontinua local lineal para el periodo 2008--2023.",
+      "Umbral poblacional de 25.000 habitantes",
+      "y ancho de banda de 5.000 habitantes.",
+      "La utilización del crédito se expresa",
+      "en una escala de 0 a 100.",
+      "Los desembolsos, el recaudo y la inversión",
+      "se expresan en pesos constantes de 2023 por habitante.",
+      "La sostenibilidad corresponde a un indicador aproximado.",
+      "Todos los modelos incluyen efectos fijos de año.",
+      "Errores estándar agrupados por municipio",
+      "entre paréntesis."
+    ),
+    nota_significancia,
+    nota_fuente
   ),
   file = file.path(
     tables, "rd_ef_anio.tex"
@@ -513,7 +617,7 @@ etable(
 )
 
 
-# Tabla 4. Modelos con controles y EF de año
+# Tabla 4. Modelos con controles y EF de año ----
 
 etable(
   rd_uso_3,
@@ -523,17 +627,35 @@ etable(
   rd_inversion_3,
   dict = etiquetas,
   tex = TRUE,
-  style.tex = style.tex("aer"),
+  style.tex = formato_aer,
   digits = 3,
-  title = "Regresión discontinua con controles",
+  digits.stats = 3,
+  signif.code = significancia,
+  fitstat = ~obs_es + r2_es + wr2_es,
+  title = paste(
+    "Regresión discontinua con controles",
+    "y efectos fijos de año"
+  ),
   label = "tab:rd_con_controles",
-  notes = paste(
-    "Errores estándar agrupados por municipio.",
-    "Periodo 2008--2023.",
-    "Umbral de 25.000 habitantes.",
-    "Ancho de banda de 5.000 habitantes.",
-    "Todos los modelos incluyen efectos fijos de año.",
-    "Ruralidad medida en 2007."
+  notes = c(
+    paste(
+      "*Notas:* Estimaciones mediante regresión",
+      "discontinua local lineal para el periodo 2008--2023.",
+      "Umbral poblacional de 25.000 habitantes",
+      "y ancho de banda de 5.000 habitantes.",
+      "La utilización del crédito se expresa",
+      "en una escala de 0 a 100.",
+      "Los desembolsos, el recaudo y la inversión",
+      "se expresan en pesos constantes de 2023 por habitante.",
+      "La sostenibilidad corresponde a un indicador aproximado.",
+      "Todos los modelos incluyen efectos fijos de año",
+      "y controles geográficos y de ruralidad.",
+      "La ruralidad se mide en 2007.",
+      "Errores estándar agrupados por municipio",
+      "entre paréntesis."
+    ),
+    nota_significancia,
+    nota_fuente
   ),
   file = file.path(
     tables, "rd_con_controles.tex"
@@ -579,7 +701,10 @@ etable(
   rd_sgp_pg,
   rd_sgp_total,
   dict = etiquetas,
-  digits = 3
+  digits = 3,
+  digits.stats = 3,
+  signif.code = significancia,
+  fitstat = ~obs_es + r2_es + wr2_es
 )
 
 # Tabla 2. Modelos sin controles
@@ -591,7 +716,10 @@ etable(
   rd_recaudo_1,
   rd_inversion_1,
   dict = etiquetas,
-  digits = 3
+  digits = 3,
+  digits.stats = 3,
+  signif.code = significancia,
+  fitstat = ~obs_es + r2_es
 )
 
 # Tabla 3. Modelos con EF de año
@@ -603,7 +731,10 @@ etable(
   rd_recaudo_2,
   rd_inversion_2,
   dict = etiquetas,
-  digits = 3
+  digits = 3,
+  digits.stats = 3,
+  signif.code = significancia,
+  fitstat = ~obs_es + r2_es + wr2_es
 )
 
 # Tabla 4. Modelos con controles y EF de año
@@ -615,7 +746,10 @@ etable(
   rd_recaudo_3,
   rd_inversion_3,
   dict = etiquetas,
-  digits = 3
+  digits = 3,
+  digits.stats = 3,
+  signif.code = significancia,
+  fitstat = ~obs_es + r2_es + wr2_es
 )
 
 ################ BLOQUE 2. PSM-DID ################
